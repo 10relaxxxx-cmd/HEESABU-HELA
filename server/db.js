@@ -430,6 +430,52 @@ if (!paymentColumns.has('raw_callback')) {
   db.exec('ALTER TABLE payment_transactions ADD COLUMN raw_callback TEXT')
 }
 
+const paymentIntegrityMigration = db.transaction(() => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_integrity_migrations (
+      version INTEGER PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `)
+  if (db.prepare('SELECT 1 FROM payment_integrity_migrations WHERE version = 1').get()) return
+
+  const identifierColumns = [
+    ['checkout request IDs', 'mpesa_checkout_request_id'],
+    ['merchant request IDs', 'mpesa_merchant_request_id'],
+    ['M-Pesa receipts', 'mpesa_receipt_number'],
+  ]
+  const conflicts = []
+  for (const [label, column] of identifierColumns) {
+    const groups = db.prepare(`
+      SELECT group_concat(id, ',') AS payment_ids
+      FROM payment_transactions
+      WHERE ${column} IS NOT NULL AND length(trim(${column})) > 0
+      GROUP BY ${column}
+      HAVING COUNT(*) > 1
+    `).all()
+    for (const group of groups) conflicts.push(`${label} (payment IDs: ${group.payment_ids})`)
+  }
+  if (conflicts.length) {
+    const shown = conflicts.slice(0, 20).join('; ')
+    const omitted = conflicts.length > 20 ? `; ${conflicts.length - 20} additional duplicate groups omitted` : ''
+    throw new Error(`Cannot apply payment integrity migration v1: duplicate identifiers found: ${shown}${omitted}`)
+  }
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_checkout_request_uq
+      ON payment_transactions (mpesa_checkout_request_id)
+      WHERE mpesa_checkout_request_id IS NOT NULL AND length(trim(mpesa_checkout_request_id)) > 0;
+    CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_merchant_request_uq
+      ON payment_transactions (mpesa_merchant_request_id)
+      WHERE mpesa_merchant_request_id IS NOT NULL AND length(trim(mpesa_merchant_request_id)) > 0;
+    CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_mpesa_receipt_uq
+      ON payment_transactions (mpesa_receipt_number)
+      WHERE mpesa_receipt_number IS NOT NULL AND length(trim(mpesa_receipt_number)) > 0;
+  `)
+  db.prepare('INSERT INTO payment_integrity_migrations (version) VALUES (1)').run()
+})
+paymentIntegrityMigration.immediate()
+
 const customerPaymentColumns = new Set(db.pragma('table_info(customer_payments)').map((column) => column.name))
 if (!customerPaymentColumns.has('idempotency_key')) {
   db.exec('ALTER TABLE customer_payments ADD COLUMN idempotency_key TEXT')

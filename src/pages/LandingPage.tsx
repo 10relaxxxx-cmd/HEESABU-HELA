@@ -60,7 +60,7 @@ const FEATURES = [
   { icon: ShoppingCart, title: 'Blazing-fast Point of Sale', desc: 'Barcode scanning, touch-friendly product tiles, split payments (Cash · M-Pesa · credit) and printable receipts.', tint: 'bg-brand-50 text-brand-700' },
   { icon: Boxes, title: 'Inventory you can trust', desc: 'Every stock change is recorded in an audit ledger. Negative stock is blocked by the server, never the browser.', tint: 'bg-sky-50 text-sky-700' },
   { icon: Users, title: 'Customer credit & dunning', desc: 'Track who owes what, record repayments, and keep every shilling accounted for.', tint: 'bg-violet-50 text-violet-700' },
-  { icon: Smartphone, title: 'M-Pesa billing built in', desc: 'Subscription payments via Daraja STK Push — validated server-side, never trusted from the frontend.', tint: 'bg-amber-50 text-amber-700' },
+  { icon: Smartphone, title: 'Subscription billing', desc: 'Manage your plan with server-side payment verification. Live Daraja payments are not currently available.', tint: 'bg-amber-50 text-amber-700' },
   { icon: ShieldCheck, title: 'Business isolation & audit logs', desc: 'Multi-tenant by design: every row belongs to one business, every financial action is logged.', tint: 'bg-teal-50 text-teal-700' },
   { icon: BarChart3, title: 'Reports that drive decisions', desc: 'Daily sales, best sellers, profit margins, expenses, stock valuation — export to CSV or PDF.', tint: 'bg-rose-50 text-rose-700' },
   { icon: Building2, title: 'Multi-branch ready', desc: 'Run Nakuru, Mombasa and Kisumu from one account. Consolidated and per-branch views.', tint: 'bg-indigo-50 text-indigo-700' },
@@ -70,7 +70,7 @@ const FEATURES = [
 const FAQS = [
   { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. You can also install it to your home screen for a native-like experience.' },
   { q: 'What happens after my 30-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, your data stays safe and you can continue with limited access until you are ready.' },
-  { q: 'How does M-Pesa payment work?', a: 'Subscription payments use Safaricom Daraja STK Push. You approve the payment on your phone — the activation happens only after the payment is verified on our servers.' },
+  { q: 'How does subscription payment work?', a: 'Payment options depend on server configuration. The development simulator is not a real M-Pesa payment, and live Daraja payments are currently disabled.' },
   { q: 'Can I run more than one branch?', a: 'Yes. Mwananchi Business and Premium plans support multiple branches with per-branch and consolidated reporting. Starter and Standard run a single branch.' },
   { q: 'Is my data safe?', a: 'Every record is scoped to your business, financial operations run in database transactions, and all stock movements are audited.' },
 ]

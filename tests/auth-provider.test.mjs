@@ -41,3 +41,15 @@ test('the obsolete Supabase STK path is disabled and no longer authenticates Sup
   assert.match(source, /status: 410/)
   assert.doesNotMatch(source, /auth\.getUser|createClient/)
 })
+
+test('the legacy Supabase M-Pesa callback is disabled and archived outside deployable functions', () => {
+  const callback = fs.readFileSync(new URL('../supabase/functions/mpesa-callback/index.ts', import.meta.url), 'utf8')
+  const archive = fs.readFileSync(new URL('../supabase/legacy/mpesa-callback.ts', import.meta.url), 'utf8')
+  const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+
+  assert.match(callback, /status: 410/)
+  assert.doesNotMatch(callback, /createClient|complete_mpesa_payment|Deno\.env/)
+  assert.match(archive, /ARCHIVED LEGACY IMPLEMENTATION ONLY/)
+  assert.match(archive, /complete_mpesa_payment/)
+  assert.equal(Object.values(packageJson.scripts).some((script) => /supabase\s+functions\s+deploy/i.test(script)), false)
+})

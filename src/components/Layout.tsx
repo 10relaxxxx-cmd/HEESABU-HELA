@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ShoppingCart, Package, Boxes, Tags, ArrowLeftRight, Truck, ShoppingBag,
   Receipt, Users, HandCoins, Wallet, BarChart3, UserCog, Building2, Settings, CreditCard,
   Search, Bell, Menu, X, AlertTriangle, ChevronDown, Crown, Headset,
 } from 'lucide-react'
-import { useAppStore, isRestricted, daysLeft } from '@/store/appStore'
+import { useAppStore, isRestricted, daysLeft, subscriptionRestrictionMessage } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
 import { clearToken } from '@/lib/auth'
 import { api } from '@/lib/api'
@@ -60,7 +60,7 @@ const NAV_SECTIONS = [
 
 export function AppLayout() {
   useAuth()
-  const { business, membership, profile, branches, activeBranchId, setActiveBranchId, subscription, plan } = useAppStore()
+  const { business, membership, profile, branches, activeBranchId, setActiveBranchId, subscription, restrictionReason, plan, loading } = useAppStore()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notifs, setNotifs] = useState<AppNotification[]>([])
   const [showNotifs, setShowNotifs] = useState(false)
@@ -68,9 +68,11 @@ export function AppLayout() {
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const navigate = useNavigate()
+  const location = useLocation()
 
   const role = membership?.role ?? 'cashier'
-  const restricted = isRestricted(subscription)
+  const restricted = Boolean(business) && (isRestricted(subscription) || restrictionReason !== null)
+  const allowedWhileRestricted = location.pathname === '/app/subscription' || location.pathname === '/app/support'
   const left = daysLeft(subscription)
   const unread = notifs.filter((n) => !n.is_read).length
 
@@ -78,6 +80,10 @@ export function AppLayout() {
     if (!business) return
     api.get<AppNotification[]>('/notifications').then(setNotifs).catch(() => {})
   }, [business])
+
+  if (!loading && business && restricted && !allowedWhileRestricted) {
+    return <Navigate to="/app/subscription" replace />
+  }
 
   async function markAllRead() {
     await api.post('/notifications/read-all')
@@ -105,7 +111,9 @@ export function AppLayout() {
 
         <nav className="sidebar-scroll flex-1 px-3 py-4 overflow-y-auto">
           {NAV_SECTIONS.map((section) => {
-            const items = section.items.filter((n) => !n.roles || n.roles.includes(role))
+            const items = section.items.filter((n) =>
+              (!n.roles || n.roles.includes(role)) &&
+              (!restricted || n.to === '/app/subscription' || n.to === '/app/support'))
             if (!items.length) return null
             return (
               <div key={section.label} className="mb-5">
@@ -280,7 +288,7 @@ export function AppLayout() {
         {restricted && (
           <div className="bg-red-50 border-b border-red-200 px-4 sm:px-6 py-3 flex items-center gap-2.5 text-sm text-red-700">
             <AlertTriangle size={17} className="shrink-0" />
-            <span className="flex-1">Your subscription has expired. You are in <strong>restricted mode</strong> — your data is safe, but advanced features are paused.</span>
+            <span className="flex-1">{subscriptionRestrictionMessage(restrictionReason)} Your data is safe.</span>
             <button onClick={() => navigate('/app/subscription')} className="font-bold underline underline-offset-2 shrink-0">Renew now</button>
           </div>
         )}

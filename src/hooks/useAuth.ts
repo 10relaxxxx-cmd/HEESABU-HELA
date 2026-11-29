@@ -8,6 +8,8 @@ interface Bootstrap {
   business: Business
   branches: Branch[]
   subscription: Subscription | null
+  restrictionReason: string | null
+  restricted: boolean
   plan: Plan | null
   membership: BusinessMember | null
   profile: Profile | null
@@ -27,6 +29,7 @@ export function useAuth() {
           state.setBusiness(d.business)
           state.setBranches(d.branches ?? [])
           state.setSubscription(d.subscription ?? null)
+          state.setRestrictionReason(d.restrictionReason ?? null)
           state.setPlan(d.plan ?? null)
           state.setMembership(d.membership ?? null)
           state.setProfile(d.profile ?? null)

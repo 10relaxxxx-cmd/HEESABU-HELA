@@ -42,9 +42,16 @@ npm run build && npm run server   # API serves dist/ on port 3001
   blocked unless the business explicitly allows it.
 - **Idempotent checkout:** every sale carries an `idempotency_key`; retries
   return the original sale instead of double-charging stock.
-- **M-Pesa:** `POST /api/subscription/pay` simulates payment only in development.
-  Express remains the canonical integration, but live Daraja configuration is
-  explicitly refused during this phase. The frontend polls payment status.
+- **M-Pesa:** the Express API supports a development-only simulator and a
+  mocked/sandbox Daraja foundation. The current STK request is PayBill-oriented
+  and only accepts sandbox shortcode `174379`; it is not the approved Buy Goods
+  integration for Till `3628028`. The simulator is not a real M-Pesa payment.
+  Production Daraja configuration remains explicitly refused; payment status is
+  polled by the exact server-issued payment ID and success requires server-side
+  verification. Uncertain STK initiation outcomes stay pending to avoid unsafe
+  retries. There is no automatic background reconciliation: the existing STK
+  query result does not provide enough verified payment details to safely
+  complete an uncorrelated or callback-less payment.
 
 ## Database
 
@@ -53,6 +60,10 @@ material and is not the selected PostgreSQL target. A separate Neon-compatible
 schema and versioned runner are in `server/postgres/`. PostgreSQL migrations
 must be invoked explicitly and are never run by the SQLite server. Plans are
 seeded from the database — prices are never hardcoded in the frontend.
+SQLite applies a versioned payment-integrity migration that uniquely indexes
+non-empty M-Pesa checkout IDs, merchant request IDs, and receipts. If legacy
+duplicates exist, startup stops that migration and reports only the conflicting
+payment row IDs; it never deletes or merges payment history.
 
 ## Architecture notes
 
@@ -185,21 +196,31 @@ seeded from the database — prices are never hardcoded in the frontend.
 | `PORT` | `3001` | API port |
 | `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
-| `MPESA_SIM_DELAY_MS` | `2500` | Dev simulator delay before the simulated STK callback |
-| `DARAJA_*` | unset (`DARAJA_ENV=sandbox` in `.env.example`) | Configure complete server-side credentials to initiate STK Push; the sandbox requires shortcode `174379`; unset in production → pay returns 501 |
+| `MPESA_SIM_DELAY_MS` | `2500` | Development-only simulator delay; it does not send or settle a real M-Pesa payment |
+| `DARAJA_ENV` | unset | Supported values are `sandbox` and `production`; `production` is intentionally rejected. Leave unset when credentials are absent |
+| `DARAJA_CONSUMER_KEY`, `DARAJA_CONSUMER_SECRET`, `DARAJA_SHORTCODE`, `DARAJA_PASSKEY`, `DARAJA_CALLBACK_URL`, `DARAJA_CALLBACK_SECRET` | unset (shortcode example: `174379`) | Server-only Daraja configuration. The current sandbox foundation is PayBill-oriented, not Buy Goods for Till `3628028`; production payments remain disabled |
 | `RESEND_API_KEY` | unset | Resend API key used to deliver support tickets |
 | `SUPPORT_EMAIL` | unset | Inbox that receives submitted support tickets |
 | `SUPPORT_FROM_EMAIL` | unset | Verified sender address for ticket emails |
 | `AUTH_PROVIDER` | `sqlite` | Only supported value; server startup rejects all other providers |
 | `DATABASE_URL` | unset | Server-only Neon/PostgreSQL URL used only by the explicit migration runner; SQLite startup ignores it |
 | `POSTGRES_POOL_MAX` | `5` | Maximum PostgreSQL pool size for the standalone migration/readiness tools (1–20) |
-| `DARAJA_*` | unset | Live Daraja payments are disabled in this phase; do not configure production credentials |
+
+The Daraja callback secret is currently carried as a query parameter. Express
+error logging redacts query parameters whose names contain `secret`, and no
+request-URL logger is configured. Reverse proxies and hosting access logs must
+also redact it. No provider-supported alternative was confirmed for this
+project; do not replace it with an assumed callback header.
 
 Supabase migration files and schema references are historical/unselected
-scaffolding; the old Supabase STK Edge Function is disabled. Supabase Auth is
-not an application authentication option. The selected authentication is
-Express-managed with scrypt password hashes and SHA-256-hashed random bearer
-sessions, stored and validated in SQLite. See
+scaffolding; the old Supabase STK Push and callback endpoints are disabled, and
+the previous callback implementation is preserved under `supabase/legacy/` as
+an archive only. Supabase Auth and payments are not active application
+providers. The selected authentication is Express-managed with scrypt password
+hashes and SHA-256-hashed random bearer sessions, stored and validated in
+SQLite. Source changes cannot deactivate a remotely deployed function or remove
+Safaricom callback registrations; verify and decommission those externally
+before declaring the legacy callback inactive.
 [Neon-Migration-Plan.md](./Neon-Migration-Plan.md) and
 [Neon-Schema-Mapping.md](./Neon-Schema-Mapping.md) for the approved future
 PostgreSQL design and open decisions. `npm run db:pg:migrate` is a separate,

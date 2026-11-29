@@ -23,8 +23,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}))
 
   if (!res.ok) {
+    const body = data as { error?: string; code?: string }
+    if (res.status === 403 && body.code?.startsWith('SUBSCRIPTION_') &&
+        (window.location.pathname === '/app' || window.location.pathname.startsWith('/app/')) &&
+        window.location.pathname !== '/app/subscription' &&
+        window.location.pathname !== '/app/support') {
+      window.location.assign('/app/subscription')
+    }
     throw new Error(
-      (data as { error?: string }).error ?? `Request failed (${res.status})`
+      body.error ?? `Request failed (${res.status})`
     )
   }
 

@@ -16,6 +16,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = process.env.PORT || 3001
 
+function redactSensitiveQueryParams(value) {
+  return String(value).replace(/([?&][^=?&#\s]*secret[^=?&#\s]*=)[^&#\s]*/gi, '$1[REDACTED]')
+}
+
 app.use(cors())
 app.use(express.json())
 
@@ -25,6 +29,7 @@ const PUBLIC_PATHS = new Set([
   '/api/health', '/api/auth/register', '/api/auth/login', '/api/plans', '/api/stats',
   '/api/subscription/mpesa/callback',
 ])
+const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 
 // ---------- auth ----------
 function hashPassword(password) {
@@ -108,34 +113,104 @@ function requireRole(...roles) {
   }
 }
 
-// Server-side subscription enforcement: flip expired trials/periods, then
-// block mutations while restricted (reads remain available — data is safe).
-function subscriptionState(bid) {
+function parseSubscriptionTimestamp(value) {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const timestamp = value.trim()
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timestamp)
+    ? `${timestamp.replace(' ', 'T')}Z`
+    : timestamp
+  const parsed = Date.parse(normalized)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function subscriptionState(bid, now = Date.now()) {
   const sub = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid)
-  if (!sub) return { sub: null, restricted: true }
-  const now = Date.now()
+  if (!sub) return { sub: null, restricted: true, reason: 'NO_SUBSCRIPTION' }
+
   let status = sub.status
-  const trialEnd = sub.trial_ends_at ? new Date(sub.trial_ends_at).getTime() : null
-  const periodEnd = sub.current_period_end ? new Date(sub.current_period_end).getTime() : null
-  if (status === 'trial' && trialEnd && trialEnd < now) status = 'expired'
-  if (status === 'active' && periodEnd && periodEnd < now) status = 'expired'
+  let reason = null
+  const trialStart = parseSubscriptionTimestamp(sub.created_at)
+  const trialEnd = parseSubscriptionTimestamp(sub.trial_ends_at)
+  const periodStart = parseSubscriptionTimestamp(sub.current_period_start)
+  const periodEnd = parseSubscriptionTimestamp(sub.current_period_end)
+
+  if (status === 'trial') {
+    if (trialStart === null || trialEnd === null || trialStart > now ||
+        Math.abs((trialEnd - trialStart) - TRIAL_DURATION_MS) > 2000) {
+      reason = 'TRIAL_INVALID'
+    } else if (trialEnd <= now) {
+      status = 'expired'
+      reason = 'TRIAL_EXPIRED'
+    }
+  } else if (status === 'active') {
+    if (periodStart === null || periodEnd === null || periodStart > now || periodEnd <= periodStart) {
+      reason = 'SUBSCRIPTION_INVALID'
+    } else if (periodEnd <= now) {
+      status = 'expired'
+      reason = 'SUBSCRIPTION_EXPIRED'
+    }
+  } else if (status === 'past_due') {
+    reason = 'PAYMENT_OVERDUE'
+  } else if (status === 'expired') {
+    reason = trialEnd !== null && periodStart === null && periodEnd === null
+      ? 'TRIAL_EXPIRED'
+      : 'SUBSCRIPTION_EXPIRED'
+  } else if (status === 'cancelled') {
+    reason = 'SUBSCRIPTION_CANCELLED'
+  } else {
+    reason = 'SUBSCRIPTION_INACTIVE'
+  }
+
   if (status !== sub.status) {
     db.prepare("UPDATE subscriptions SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, sub.id)
     sub.status = status
   }
-  const restricted = ['expired', 'cancelled', 'past_due'].includes(status)
-  return { sub, restricted }
+  return { sub, restricted: reason !== null, reason }
+}
+
+function subscriptionBlockDetails(reason) {
+  const details = {
+    NO_SUBSCRIPTION: ['SUBSCRIPTION_REQUIRED', 'This business needs a subscription before using business features.'],
+    TRIAL_EXPIRED: ['SUBSCRIPTION_EXPIRED', 'Your 30-day trial has expired. Choose a plan to restore access.'],
+    TRIAL_INVALID: ['SUBSCRIPTION_INVALID', 'Your trial dates could not be verified. Contact support or manage your subscription.'],
+    SUBSCRIPTION_EXPIRED: ['SUBSCRIPTION_EXPIRED', 'Your subscription period has expired. Renew to restore access.'],
+    SUBSCRIPTION_INVALID: ['SUBSCRIPTION_INVALID', 'Your subscription dates could not be verified. Contact support or manage your subscription.'],
+    PAYMENT_OVERDUE: ['SUBSCRIPTION_PAST_DUE', 'Your subscription payment is overdue. Renew to restore access.'],
+    SUBSCRIPTION_CANCELLED: ['SUBSCRIPTION_CANCELLED', 'Your subscription is cancelled. Choose a plan to restore access.'],
+    SUBSCRIPTION_INACTIVE: ['SUBSCRIPTION_INACTIVE', 'Your subscription is not active. Choose a plan to restore access.'],
+  }
+  const [code, error] = details[reason] ?? details.SUBSCRIPTION_INACTIVE
+  return { code, error, reason }
+}
+
+function isSubscriptionRecoveryRoute(req) {
+  if (PUBLIC_PATHS.has(req.path)) return true
+  if (req.method === 'POST' && req.path === '/api/auth/logout') return true
+  if (req.method === 'GET' && (req.path === '/api/bootstrap' || req.path === '/api/subscription')) return true
+  if (req.method === 'GET' && /^\/api\/subscription\/payments\/\d+$/.test(req.path)) return true
+  if (req.method === 'POST' && req.path === '/api/subscription/pay') return true
+  return req.path === '/api/support/tickets' || req.path.startsWith('/api/support/tickets/')
 }
 
 function requireActiveSubscription(_req, res, next) {
   const bid = businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
-  const { restricted } = subscriptionState(bid)
+  const access = subscriptionState(bid)
+  const { restricted, reason } = access
   if (restricted) {
-    return res.status(403).json({ error: 'Your subscription has expired. Renew to continue.', code: 'SUBSCRIPTION_EXPIRED' })
+    return res.status(403).json(subscriptionBlockDetails(reason))
   }
   next()
 }
+
+app.use((req, res, next) => {
+  if (isSubscriptionRecoveryRoute(req)) return next()
+  const bid = businessId()
+  if (!bid) return res.status(404).json({ error: 'No business found.' })
+  const { restricted, reason } = subscriptionState(bid)
+  if (restricted) return res.status(403).json(subscriptionBlockDetails(reason))
+  next()
+})
 
 // ---------- helpers ----------
 const bool = (v) => (v === 1 || v === true ? true : false)
@@ -281,7 +356,8 @@ app.post('/api/auth/register', (req, res) => {
   ).get()
   if (!trialPlan) return res.status(500).json({ error: 'No subscription plans are configured yet.' })
 
-  const trialEndsAt = new Date(Date.now() + 30 * 86400000).toISOString()
+  const trialStartedAt = new Date().toISOString()
+  const trialEndsAt = new Date(Date.parse(trialStartedAt) + TRIAL_DURATION_MS).toISOString()
   let token = null
   const created = db.transaction(() => {
     const u = db.prepare('INSERT INTO users (email, password_hash, full_name, phone) VALUES (?, ?, ?, ?)')
@@ -293,8 +369,8 @@ app.post('/api/auth/register', (req, res) => {
       .run(newBid, 'Main Branch', location || null)
     db.prepare("INSERT INTO business_members (business_id, email, full_name, phone, role, status) VALUES (?, ?, ?, ?, 'owner', 'active')")
       .run(newBid, email, ownerName, phone || null)
-    db.prepare("INSERT INTO subscriptions (business_id, plan_id, status, trial_ends_at) VALUES (?, ?, 'trial', ?)")
-      .run(newBid, trialPlan.id, trialEndsAt)
+    db.prepare("INSERT INTO subscriptions (business_id, plan_id, status, trial_ends_at, created_at) VALUES (?, ?, 'trial', ?, ?)")
+      .run(newBid, trialPlan.id, trialEndsAt, trialStartedAt)
     db.prepare('INSERT INTO notifications (business_id, type, title, message) VALUES (?, ?, ?, ?)')
       .run(newBid, 'welcome', 'Welcome to HESABU HELA', 'Your 30-day free trial has started. Add your products to begin selling.')
     token = createSession(u.lastInsertRowid, newBid)
@@ -302,7 +378,7 @@ app.post('/api/auth/register', (req, res) => {
     return normBusiness(db.prepare('SELECT * FROM businesses WHERE id = ?').get(newBid))
   })()
 
-  res.status(201).json({ token, business: created, trialEndsAt, plan: trialPlan })
+  res.status(201).json({ token, business: created, trialStartedAt, trialEndsAt, plan: trialPlan })
 })
 
 app.post('/api/auth/login', (req, res) => {
@@ -335,15 +411,26 @@ app.post('/api/auth/logout', (req, res) => {
 // ---------- bootstrap (session context) ----------
 app.get('/api/bootstrap', (req, res) => {
   const business = normBusiness(getBusiness())
-  if (!business) return res.json({ business: null, branches: [], subscription: null, plan: null, membership: null, profile: null })
+  if (!business) {
+    return res.json({
+      business: null,
+      branches: [],
+      subscription: null,
+      plan: null,
+      membership: null,
+      profile: null,
+      restricted: true,
+      restrictionReason: 'NO_SUBSCRIPTION',
+    })
+  }
   const bid = business.id
   const branches = db.prepare('SELECT * FROM branches WHERE business_id = ? AND is_active = 1 ORDER BY is_default DESC, id').all(bid).map(normBranch)
-  const { sub: subscription, restricted } = subscriptionState(bid)
+  const { sub: subscription, restricted, reason: restrictionReason } = subscriptionState(bid)
   const plan = subscription ? db.prepare('SELECT * FROM plans WHERE id = ?').get(subscription.plan_id) ?? null : null
   const owner = db.prepare('SELECT * FROM business_members WHERE business_id = ? AND role = ? ORDER BY id LIMIT 1').get(bid, 'owner') ?? null
   const membership = owner ? { id: owner.id, business_id: bid, user_id: null, email: owner.email, full_name: owner.full_name, role: owner.role, status: owner.status } : null
   const profile = owner ? { id: 0, full_name: owner.full_name ?? 'Owner', email: owner.email, phone: owner.phone ?? null, avatar_url: null } : null
-  res.json({ business, branches, subscription, plan, membership, profile, restricted })
+  res.json({ business, branches, subscription, plan, membership, profile, restricted, restrictionReason })
 })
 
 // ---------- plans ----------
@@ -1882,20 +1969,67 @@ app.put('/api/settings/profile', requireRole(...ADMIN_ROLES), requireActiveSubsc
 // ---------- subscription & simulated M-Pesa ----------
 app.get('/api/subscription', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  const subscription = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid) ?? null
+  const { sub: subscription, restricted, reason: restrictionReason } = subscriptionState(bid)
   const plan = subscription ? db.prepare('SELECT * FROM plans WHERE id = ?').get(subscription.plan_id) ?? null : null
   const payments = db.prepare(`
     SELECT id, business_id, subscription_id, plan_id, amount_kes, method, status,
       mpesa_checkout_request_id, mpesa_receipt_number, phone_number, idempotency_key,
       created_at, updated_at
-    FROM payment_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 20
+    FROM payment_transactions WHERE business_id = ? ORDER BY created_at DESC, id DESC LIMIT 20
   `).all(bid)
-  res.json({ subscription, plan, payments })
+  res.json({ subscription, plan, payments, restricted, restrictionReason })
+})
+
+app.get('/api/subscription/payments/:paymentId', requireRole(...ADMIN_ROLES), (req, res) => {
+  const bid = requireBusiness(res); if (!bid) return
+  const paymentId = Number(req.params.paymentId)
+  if (!Number.isSafeInteger(paymentId) || paymentId < 1) {
+    return res.status(404).json({ error: 'Payment not found.' })
+  }
+  const payment = db.prepare(`
+    SELECT id, amount_kes, method, status, mpesa_checkout_request_id,
+      mpesa_merchant_request_id, mpesa_receipt_number, created_at
+    FROM payment_transactions WHERE id = ? AND business_id = ?
+  `).get(paymentId, bid)
+  if (!payment) return res.status(404).json({ error: 'Payment not found.' })
+  res.json({
+    id: payment.id,
+    amount_kes: payment.amount_kes,
+    method: payment.method,
+    status: payment.status,
+    mpesa_receipt_number: payment.mpesa_receipt_number,
+    created_at: payment.created_at,
+    simulated: payment.mpesa_checkout_request_id
+      ? payment.mpesa_merchant_request_id === null
+      : null,
+  })
 })
 
 // ---------- M-Pesa (Daraja) ----------
 // Activation has ONE code path (completePayment) used by the verified callback
 // and the development-only simulator. Production activates ONLY via callback.
+const DARAJA_REQUEST_TIMEOUT_MS = 15_000
+
+class DarajaRequestError extends Error {
+  constructor(message, outcomeUnknown = false) {
+    super(message)
+    this.name = 'DarajaRequestError'
+    this.outcomeUnknown = outcomeUnknown
+  }
+}
+
+async function fetchDaraja(url, options, outcomeUnknown = false) {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), DARAJA_REQUEST_TIMEOUT_MS)
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } catch {
+    throw new DarajaRequestError('Daraja request failed or timed out.', outcomeUnknown)
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 function getDarajaSettings() {
   const environment = process.env.DARAJA_ENV
   if (environment && !['sandbox', 'production'].includes(environment)) {
@@ -1994,15 +2128,24 @@ function completePayment(checkoutRequestId, receipt, amount, rawCallback = null)
       return { ok: false, error: 'Payment business, subscription, or plan is invalid' }
     }
 
-    const subscription = db.prepare('SELECT id FROM subscriptions WHERE id = ? AND business_id = ?')
+    const subscription = db.prepare('SELECT * FROM subscriptions WHERE id = ? AND business_id = ?')
       .get(payment.subscription_id, payment.business_id)
     if (!subscription) return { ok: false, error: 'Subscription not found for payment' }
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(payment.plan_id)
     if (!plan) return { ok: false, error: 'Plan not found for payment' }
 
     const now = new Date()
-    const end = new Date(now)
-    end.setMonth(end.getMonth() + 1)
+    const existingPeriodStart = parseSubscriptionTimestamp(subscription.current_period_start)
+    const existingPeriodEnd = parseSubscriptionTimestamp(subscription.current_period_end)
+    const canExtendCurrentPeriod = subscription.status === 'active' &&
+      existingPeriodStart !== null && existingPeriodStart <= now.getTime() &&
+      existingPeriodEnd !== null && existingPeriodEnd > now.getTime() &&
+      existingPeriodEnd > existingPeriodStart
+    const periodStart = canExtendCurrentPeriod
+      ? new Date(existingPeriodEnd)
+      : now
+    const end = new Date(periodStart)
+    end.setUTCMonth(end.getUTCMonth() + 1)
     const updatedPayment = db.prepare(
       "UPDATE payment_transactions SET status = 'completed', mpesa_receipt_number = ?, raw_callback = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('pending', 'processing')"
     ).run(receipt.trim(), rawCallback ? JSON.stringify(rawCallback) : null, payment.id)
@@ -2014,7 +2157,7 @@ function completePayment(checkoutRequestId, receipt, amount, rawCallback = null)
 
     const updatedSubscription = db.prepare(
       "UPDATE subscriptions SET plan_id = ?, status = 'active', current_period_start = ?, current_period_end = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?"
-    ).run(payment.plan_id, now.toISOString(), end.toISOString(), payment.subscription_id, payment.business_id)
+    ).run(payment.plan_id, periodStart.toISOString(), end.toISOString(), payment.subscription_id, payment.business_id)
     if (updatedSubscription.changes !== 1) throw new Error('Subscription update failed during payment completion')
 
     notify(payment.business_id, 'payment_confirmation', 'Subscription payment confirmed',
@@ -2027,13 +2170,18 @@ function completePayment(checkoutRequestId, receipt, amount, rawCallback = null)
 
 async function darajaAccessToken(config) {
   const auth = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64')
-  const tokenRes = await fetch(`${config.baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+  const tokenRes = await fetchDaraja(`${config.baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
     headers: { Authorization: `Basic ${auth}` },
   })
-  if (!tokenRes.ok) throw new Error(`Daraja OAuth failed (${tokenRes.status})`)
-  const token = await tokenRes.json()
+  if (!tokenRes.ok) throw new DarajaRequestError(`Daraja OAuth failed (${tokenRes.status}).`)
+  let token
+  try {
+    token = await tokenRes.json()
+  } catch {
+    throw new DarajaRequestError('Daraja OAuth returned an invalid response.')
+  }
   if (typeof token.access_token !== 'string' || !token.access_token) {
-    throw new Error('Daraja authentication failed')
+    throw new DarajaRequestError('Daraja authentication failed.')
   }
   return token.access_token
 }
@@ -2042,7 +2190,7 @@ async function darajaStkPush({ config, phone, amount, accountReference, descript
   const accessToken = await darajaAccessToken(config)
   const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, '').slice(0, 14)
   const password = Buffer.from(`${config.shortcode}${config.passkey}${timestamp}`).toString('base64')
-  const response = await fetch(`${config.baseUrl}/mpesa/stkpush/v1/processrequest`, {
+  const response = await fetchDaraja(`${config.baseUrl}/mpesa/stkpush/v1/processrequest`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({
@@ -2058,11 +2206,19 @@ async function darajaStkPush({ config, phone, amount, accountReference, descript
       AccountReference: accountReference,
       TransactionDesc: description,
     }),
-  })
-  if (!response.ok) throw new Error(`Daraja STK Push failed (${response.status})`)
-  const result = await response.json()
-  if (String(result.ResponseCode) !== '0') {
-    throw new Error('Daraja rejected the STK Push request')
+  }, true)
+  if (!response.ok) throw new DarajaRequestError(`Daraja STK Push returned ${response.status}.`, true)
+  let result
+  try {
+    result = await response.json()
+  } catch {
+    throw new DarajaRequestError('Daraja STK Push returned an invalid response.', true)
+  }
+  if (result?.ResponseCode !== undefined && String(result.ResponseCode) !== '0') {
+    throw new DarajaRequestError('Daraja rejected the STK Push request.')
+  }
+  if (String(result?.ResponseCode) !== '0') {
+    throw new DarajaRequestError('Daraja STK Push outcome is unknown.', true)
   }
   return result
 }
@@ -2071,7 +2227,7 @@ async function queryDarajaPayment(checkoutRequestId, config) {
   const accessToken = await darajaAccessToken(config)
   const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, '').slice(0, 14)
   const password = Buffer.from(`${config.shortcode}${config.passkey}${timestamp}`).toString('base64')
-  const queryRes = await fetch(`${config.baseUrl}/mpesa/stkpushquery/v1/query`, {
+  const queryRes = await fetchDaraja(`${config.baseUrl}/mpesa/stkpushquery/v1/query`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({
@@ -2081,8 +2237,13 @@ async function queryDarajaPayment(checkoutRequestId, config) {
       CheckoutRequestID: checkoutRequestId,
     }),
   })
-  if (!queryRes.ok) throw new Error(`Daraja STK query failed (${queryRes.status})`)
-  const result = await queryRes.json()
+  if (!queryRes.ok) throw new DarajaRequestError(`Daraja STK query failed (${queryRes.status}).`)
+  let result
+  try {
+    result = await queryRes.json()
+  } catch {
+    throw new DarajaRequestError('Daraja STK query returned an invalid response.')
+  }
   const validResultCode = typeof result.ResultCode === 'number' ||
     (typeof result.ResultCode === 'string' && /^-?\d+$/.test(result.ResultCode.trim()))
   const resultCode = Number(result.ResultCode)
@@ -2103,10 +2264,36 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
   const sub = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid)
   if (!sub) return res.status(404).json({ error: 'No subscription found' })
 
+  const unresolved = db.prepare(`
+    SELECT id, status, mpesa_checkout_request_id, mpesa_merchant_request_id
+    FROM payment_transactions
+    WHERE business_id = ? AND method = 'mpesa' AND status = 'pending'
+      AND mpesa_checkout_request_id IS NULL
+    ORDER BY id DESC LIMIT 1
+  `).get(bid)
+  if (unresolved) {
+    return res.json({
+      paymentId: unresolved.id,
+      checkoutRequestId: null,
+      status: unresolved.status,
+      simulated: null,
+      initiationUnknown: true,
+      deduplicated: true,
+    })
+  }
+
   let idempotencyKey = `${bid}:${plan.id}:${phone}:${Math.floor(Date.now() / 600000)}`
   const existing = db.prepare('SELECT * FROM payment_transactions WHERE idempotency_key = ?').get(idempotencyKey)
   if (existing && (existing.status === 'pending' || existing.status === 'processing')) {
-    return res.json({ paymentId: existing.id, checkoutRequestId: existing.mpesa_checkout_request_id, deduplicated: true })
+    return res.json({
+      paymentId: existing.id,
+      checkoutRequestId: existing.mpesa_checkout_request_id,
+      status: existing.status,
+      simulated: existing.mpesa_checkout_request_id
+        ? existing.mpesa_merchant_request_id === null
+        : null,
+      deduplicated: true,
+    })
   }
   // Previous attempt for this window settled — allow a fresh attempt with a new key.
   if (existing) idempotencyKey = `${idempotencyKey}:${Date.now()}`
@@ -2121,29 +2308,75 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
        VALUES (?, ?, ?, ?, 'mpesa', 'pending', ?, ?)`
     ).run(bid, sub.id, plan.id, plan.monthly_price_kes, phone, idempotencyKey)
     const paymentId = Number(r.lastInsertRowid)
+    let stk
     try {
-      const stk = await darajaStkPush({
+      stk = await darajaStkPush({
         config: darajaConfig,
         phone: normalizedPhone,
         amount: plan.monthly_price_kes,
         accountReference: 'HESABUHELA',
         description: `${plan.name} plan subscription`,
       })
-      if (typeof stk.CheckoutRequestID !== 'string' || !stk.CheckoutRequestID ||
-        typeof stk.MerchantRequestID !== 'string' || !stk.MerchantRequestID) {
-        throw new Error('Daraja response omitted request identifiers')
+    } catch (error) {
+      if (!(error instanceof DarajaRequestError) || error.outcomeUnknown) {
+        console.error('Daraja STK Push outcome is uncertain; payment remains pending')
+        return res.status(202).json({
+          paymentId,
+          checkoutRequestId: null,
+          status: 'pending',
+          simulated: false,
+          initiationUnknown: true,
+        })
       }
-      const saved = db.prepare(
-        "UPDATE payment_transactions SET status = 'processing', mpesa_checkout_request_id = ?, mpesa_merchant_request_id = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ? AND status = 'pending'"
-      ).run(stk.CheckoutRequestID, stk.MerchantRequestID, paymentId, bid)
-      if (saved.changes !== 1) throw new Error('Could not save M-Pesa checkout request')
-      return res.status(202).json({ paymentId, checkoutRequestId: stk.CheckoutRequestID, simulated: false })
-    } catch {
       db.prepare("UPDATE payment_transactions SET status = 'failed', updated_at = datetime('now') WHERE id = ? AND business_id = ? AND status = 'pending'")
         .run(paymentId, bid)
       console.error('Daraja STK Push request failed')
       return res.status(502).json({ error: 'Could not start M-Pesa payment. Please try again.' })
     }
+    const checkoutRequestId = typeof stk.CheckoutRequestID === 'string' ? stk.CheckoutRequestID.trim() : ''
+    const merchantRequestId = typeof stk.MerchantRequestID === 'string' ? stk.MerchantRequestID.trim() : ''
+    if (!checkoutRequestId || !merchantRequestId) {
+      console.error('Daraja STK Push response omitted request identifiers; payment remains pending')
+      return res.status(202).json({
+        paymentId,
+        checkoutRequestId: null,
+        status: 'pending',
+        simulated: false,
+        initiationUnknown: true,
+      })
+    }
+    let saved
+    try {
+      saved = db.prepare(
+        "UPDATE payment_transactions SET status = 'processing', mpesa_checkout_request_id = ?, mpesa_merchant_request_id = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ? AND status = 'pending'"
+      ).run(checkoutRequestId, merchantRequestId, paymentId, bid)
+    } catch {
+      console.error('Daraja request identifiers could not be stored; payment remains pending')
+      return res.status(202).json({
+        paymentId,
+        checkoutRequestId: null,
+        status: 'pending',
+        simulated: false,
+        initiationUnknown: true,
+      })
+    }
+    if (saved.changes !== 1) {
+      console.error('Daraja request identifiers could not be stored; payment remains pending')
+      return res.status(202).json({
+        paymentId,
+        checkoutRequestId: null,
+        status: 'pending',
+        simulated: false,
+        initiationUnknown: true,
+      })
+    }
+    return res.status(202).json({
+      paymentId,
+      checkoutRequestId,
+      status: 'processing',
+      simulated: false,
+      initiationUnknown: false,
+    })
   }
 
   // 2) Production without credentials: refuse. Simulated activation must never
@@ -2164,10 +2397,11 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
     try {
       completePayment(checkoutId, 'Q' + Math.random().toString(36).slice(2, 10).toUpperCase(), Number(plan.monthly_price_kes))
     } catch (e) {
-      console.error('simulated callback failed:', e)
+      const details = e instanceof Error ? e.stack ?? e.message : String(e)
+      console.error('simulated callback failed:', redactSensitiveQueryParams(details))
     }
   }, delay)
-  res.status(202).json({ paymentId, checkoutRequestId: checkoutId, simulated: true })
+  res.status(202).json({ paymentId, checkoutRequestId: checkoutId, status: 'processing', simulated: true })
 })
 
 // Daraja callback: authenticate the configured shared secret and validate all
@@ -2451,7 +2685,8 @@ if (fs.existsSync(distDir)) {
 }
 
 app.use((err, _req, res, _next) => {
-  console.error(err)
+  const details = err instanceof Error ? err.stack ?? err.message : String(err)
+  console.error(redactSensitiveQueryParams(details))
   res.status(500).json({ error: 'Internal server error' })
 })
 
@@ -2462,4 +2697,4 @@ if (isMainModule) {
   })
 }
 
-export { app }
+export { app, redactSensitiveQueryParams }

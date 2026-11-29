@@ -124,9 +124,9 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-emerald-300">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                M-Pesa Daraja 2.0 Live
+                Subscription billing
               </span>
-              <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-bold text-white/70">Instant settlements</span>
+              <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-bold text-white/70">Server-confirmed access</span>
             </div>
             <h1 className="mt-5 text-3xl sm:text-[40px] leading-[1.12] font-extrabold tracking-tight">
               {isRegister ? 'Build your business.' : 'Welcome back.'}

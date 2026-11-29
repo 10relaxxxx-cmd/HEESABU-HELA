@@ -3,9 +3,11 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
+import fs from 'node:fs'
 import { startApp, api, register } from './helpers.mjs'
 
 const { base, server, dbPath } = await startApp()
+const { redactSensitiveQueryParams } = await import('../server/index.js')
 after(() => server.close())
 
 function stkCallback(checkoutRequestId, { resultCode = 0, amount, receipt = 'QK7X2P9M4N', merchantRequestId = 'MR-1', includeAmount = true, includeReceipt = true } = {}) {
@@ -51,6 +53,7 @@ test('verified callback activates the subscription exactly once (replay-safe)', 
   const after1 = (await api(base, 'GET', '/api/subscription', { token })).data
   assert.equal(after1.subscription.status, 'active')
   assert.ok(after1.subscription.current_period_end, 'period end set')
+  assert.equal((await api(base, 'GET', '/api/products', { token })).status, 200)
   const periodEnd = after1.subscription.current_period_end
   const payment = after1.payments.find((p) => p.mpesa_checkout_request_id === checkoutId)
   assert.equal(payment.status, 'completed')
@@ -93,14 +96,61 @@ test('verified callback activates the subscription exactly once (replay-safe)', 
   assert.equal(after4.subscription.current_period_end, periodEnd)
 })
 
+test('verified renewal extends from the existing paid period end', async () => {
+  const owner = await register(base, { businessName: 'Renewal Mart' })
+  const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+  const callbackUrl = '/api/subscription/mpesa/callback?secret=test-callback-secret-0123456789abcdef'
+
+  const firstPayment = await api(base, 'POST', '/api/subscription/pay', {
+    token: owner.token,
+    body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+  })
+  const firstConfirmation = await api(base, 'POST', callbackUrl, {
+    body: stkCallback(firstPayment.data.checkoutRequestId, {
+      amount: subscription.plan.monthly_price_kes,
+      receipt: 'RENEWAL1',
+    }),
+  })
+  assert.equal(firstConfirmation.status, 200)
+  const firstPeriod = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data.subscription
+
+  const renewal = await api(base, 'POST', '/api/subscription/pay', {
+    token: owner.token,
+    body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+  })
+  const renewalConfirmation = await api(base, 'POST', callbackUrl, {
+    body: stkCallback(renewal.data.checkoutRequestId, {
+      amount: subscription.plan.monthly_price_kes,
+      receipt: 'RENEWAL2',
+      merchantRequestId: 'MR-2',
+    }),
+  })
+  assert.equal(renewalConfirmation.status, 200)
+
+  const renewed = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data.subscription
+  assert.equal(renewed.current_period_start, firstPeriod.current_period_end)
+  assert.ok(Date.parse(renewed.current_period_end) > Date.parse(firstPeriod.current_period_end))
+  assert.equal(renewed.status, 'active')
+})
+
 test('callback secret is mandatory and enforced', async () => {
+  const owner = await register(base, { businessName: 'Unverified Callback Mart' })
+  const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+  const payment = await api(base, 'POST', '/api/subscription/pay', {
+    token: owner.token,
+    body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+  })
   const configuredSecret = process.env.DARAJA_CALLBACK_SECRET
   process.env.DARAJA_CALLBACK_SECRET = 'different-test-callback-secret-0123456789'
   try {
     const r = await api(base, 'POST', '/api/subscription/mpesa/callback?secret=wrong', {
-      body: { CheckoutRequestID: 'x', ResultCode: 0 },
+      body: stkCallback(payment.data.checkoutRequestId, { amount: subscription.plan.monthly_price_kes }),
     })
     assert.equal(r.status, 401)
+    assert.equal(JSON.stringify(r.data).includes('wrong'), false)
+    const unchanged = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    assert.equal(unchanged.subscription.status, 'trial')
+    assert.equal(unchanged.payments[0].status, 'processing')
     const r2 = await api(base, 'POST', '/api/subscription/mpesa/callback?secret=different-test-callback-secret-0123456789', {
       body: { CheckoutRequestID: 'nonexistent', ResultCode: 0 },
     })
@@ -182,7 +232,7 @@ test('production refuses simulated payment activation (501 without Daraja config
   try {
     const pay = await api(base, 'POST', '/api/subscription/pay', {
       token: owner.token,
-      body: { planId: before.plan.id, phoneNumber: '0712345678' },
+      body: { planId: before.plan.id, phoneNumber: '0712345678', paymentSuccess: true, success: true },
     })
     assert.equal(pay.status, 501, 'simulated activation must be unreachable in production')
     assert.match(pay.data.error, /not configured/i)
@@ -467,4 +517,283 @@ test('sandbox configuration rejects non-sandbox shortcodes before making request
       else process.env[key] = previousEnv[key]
     }
   }
+})
+
+test('payment status lookup is exact-ID scoped to the authenticated business', async () => {
+  const owner = await register(base, { businessName: 'Payment Status Mart' })
+  const otherBusiness = await register(base, { businessName: 'Foreign Payment Status Mart' })
+  const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+  const started = await api(base, 'POST', '/api/subscription/pay', {
+    token: owner.token,
+    body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+  })
+
+  const status = await api(base, 'GET', `/api/subscription/payments/${started.data.paymentId}`, { token: owner.token })
+  assert.equal(status.status, 200)
+  assert.equal(status.data.id, started.data.paymentId)
+  assert.equal(status.data.status, 'processing')
+  assert.equal(status.data.simulated, true)
+
+  const foreign = await api(base, 'GET', `/api/subscription/payments/${started.data.paymentId}`, { token: otherBusiness.token })
+  assert.equal(foreign.status, 404)
+  assert.equal((await api(base, 'GET', '/api/subscription/payments/invalid', { token: owner.token })).status, 404)
+})
+
+test('callback secret query values are redacted before application error logging', () => {
+  const secret = 'do-not-log-this-callback-secret'
+  const sanitized = redactSensitiveQueryParams(
+    `POST /api/subscription/mpesa/callback?secret=${secret}&keep=visible`,
+  )
+  assert.equal(
+    sanitized,
+    'POST /api/subscription/mpesa/callback?secret=[REDACTED]&keep=visible',
+  )
+  assert.equal(sanitized.includes(secret), false)
+})
+
+test('ambiguous STK timeout stays pending and an idempotent retry does not resubmit it', async () => {
+  const keys = [
+    'DARAJA_ENV',
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+    'DARAJA_CALLBACK_SECRET',
+  ]
+  const previousEnv = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const originalFetch = globalThis.fetch
+  let stkRequests = 0
+  Object.assign(process.env, {
+    DARAJA_ENV: 'sandbox',
+    DARAJA_CONSUMER_KEY: 'sandbox-timeout-consumer-key',
+    DARAJA_CONSUMER_SECRET: 'sandbox-timeout-consumer-secret',
+    DARAJA_SHORTCODE: '174379',
+    DARAJA_PASSKEY: 'sandbox-timeout-passkey',
+    DARAJA_CALLBACK_URL: 'https://api.example.test/api/subscription/mpesa/callback',
+    DARAJA_CALLBACK_SECRET: 'test-callback-secret-0123456789abcdef',
+  })
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    if (!url.hostname.endsWith('safaricom.co.ke')) return originalFetch(input, init)
+    if (url.pathname === '/oauth/v1/generate') {
+      return new Response(JSON.stringify({ access_token: 'sandbox-timeout-access-token' }), { status: 200 })
+    }
+    if (url.pathname === '/mpesa/stkpush/v1/processrequest') {
+      stkRequests++
+      throw new Error('simulated provider timeout')
+    }
+    throw new Error('Unexpected mocked Daraja endpoint')
+  }
+
+  try {
+    const owner = await register(base, { businessName: 'Timed Out STK Mart' })
+    const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    const started = await api(base, 'POST', '/api/subscription/pay', {
+      token: owner.token,
+      body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+    })
+    assert.equal(started.status, 202)
+    assert.equal(started.data.status, 'pending')
+    assert.equal(started.data.initiationUnknown, true)
+    assert.equal(started.data.checkoutRequestId, null)
+    assert.equal(stkRequests, 1)
+
+    const paymentStatus = await api(base, 'GET', `/api/subscription/payments/${started.data.paymentId}`, { token: owner.token })
+    assert.equal(paymentStatus.data.status, 'pending')
+    assert.equal(paymentStatus.data.simulated, null)
+    const verifyDb = new Database(dbPath)
+    try {
+      verifyDb.prepare('UPDATE payment_transactions SET idempotency_key = ? WHERE id = ?')
+        .run('older-time-window-attempt', started.data.paymentId)
+    } finally {
+      verifyDb.close()
+    }
+    const retry = await api(base, 'POST', '/api/subscription/pay', {
+      token: owner.token,
+      body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+    })
+    assert.equal(retry.status, 200)
+    assert.equal(retry.data.paymentId, started.data.paymentId)
+    assert.equal(retry.data.deduplicated, true)
+    assert.equal(stkRequests, 1, 'ambiguous request must not be sent again')
+    const after = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    assert.equal(after.subscription.status, 'trial')
+    assert.equal(after.payments[0].status, 'pending')
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const key of keys) {
+      if (previousEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = previousEnv[key]
+    }
+  }
+})
+
+test('inconclusive Daraja query response leaves the payment pending without activation', async () => {
+  const keys = [
+    'DARAJA_ENV',
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+    'DARAJA_CALLBACK_SECRET',
+  ]
+  const previousEnv = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const originalFetch = globalThis.fetch
+  let queryMode = 'inconclusive'
+  Object.assign(process.env, {
+    DARAJA_ENV: 'sandbox',
+    DARAJA_CONSUMER_KEY: 'sandbox-inconclusive-consumer-key',
+    DARAJA_CONSUMER_SECRET: 'sandbox-inconclusive-consumer-secret',
+    DARAJA_SHORTCODE: '174379',
+    DARAJA_PASSKEY: 'sandbox-inconclusive-passkey',
+    DARAJA_CALLBACK_URL: 'https://api.example.test/api/subscription/mpesa/callback',
+    DARAJA_CALLBACK_SECRET: 'test-callback-secret-0123456789abcdef',
+  })
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    if (!url.hostname.endsWith('safaricom.co.ke')) return originalFetch(input, init)
+    if (url.pathname === '/oauth/v1/generate') {
+      return new Response(JSON.stringify({ access_token: 'sandbox-inconclusive-access-token' }), { status: 200 })
+    }
+    if (url.pathname === '/mpesa/stkpush/v1/processrequest') {
+      return new Response(JSON.stringify({
+        ResponseCode: '0',
+        CheckoutRequestID: 'ws_CO_inconclusive',
+        MerchantRequestID: 'MR-inconclusive',
+      }), { status: 200 })
+    }
+    if (url.pathname === '/mpesa/stkpushquery/v1/query') {
+      if (queryMode === 'timeout') throw new Error('simulated provider timeout')
+      return new Response(JSON.stringify({ ResponseCode: '0' }), { status: 200 })
+    }
+    throw new Error('Unexpected mocked Daraja endpoint')
+  }
+
+  try {
+    const owner = await register(base, { businessName: 'Inconclusive Daraja Mart' })
+    const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    const started = await api(base, 'POST', '/api/subscription/pay', {
+      token: owner.token,
+      body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+    })
+    const callback = await api(base, 'POST', '/api/subscription/mpesa/callback?secret=test-callback-secret-0123456789abcdef', {
+      body: stkCallback(started.data.checkoutRequestId, {
+        amount: subscription.plan.monthly_price_kes,
+        merchantRequestId: 'MR-inconclusive',
+      }),
+    })
+    assert.equal(callback.status, 503)
+    queryMode = 'timeout'
+    const timedOutCallback = await api(base, 'POST', '/api/subscription/mpesa/callback?secret=test-callback-secret-0123456789abcdef', {
+      body: stkCallback(started.data.checkoutRequestId, {
+        amount: subscription.plan.monthly_price_kes,
+        merchantRequestId: 'MR-inconclusive',
+      }),
+    })
+    assert.equal(timedOutCallback.status, 503)
+    const after = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    assert.equal(after.subscription.status, 'trial')
+    assert.equal(after.payments[0].status, 'processing')
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const key of keys) {
+      if (previousEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = previousEnv[key]
+    }
+  }
+})
+
+test('concurrent verified callbacks complete one payment only once', async () => {
+  const keys = [
+    'DARAJA_ENV',
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+    'DARAJA_CALLBACK_SECRET',
+  ]
+  const previousEnv = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const originalFetch = globalThis.fetch
+  Object.assign(process.env, {
+    DARAJA_ENV: 'sandbox',
+    DARAJA_CONSUMER_KEY: 'sandbox-concurrent-consumer-key',
+    DARAJA_CONSUMER_SECRET: 'sandbox-concurrent-consumer-secret',
+    DARAJA_SHORTCODE: '174379',
+    DARAJA_PASSKEY: 'sandbox-concurrent-passkey',
+    DARAJA_CALLBACK_URL: 'https://api.example.test/api/subscription/mpesa/callback',
+    DARAJA_CALLBACK_SECRET: 'test-callback-secret-0123456789abcdef',
+  })
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    if (!url.hostname.endsWith('safaricom.co.ke')) return originalFetch(input, init)
+    if (url.pathname === '/oauth/v1/generate') {
+      return new Response(JSON.stringify({ access_token: 'sandbox-concurrent-access-token' }), { status: 200 })
+    }
+    if (url.pathname === '/mpesa/stkpush/v1/processrequest') {
+      return new Response(JSON.stringify({
+        ResponseCode: '0',
+        CheckoutRequestID: 'ws_CO_concurrent',
+        MerchantRequestID: 'MR-concurrent',
+      }), { status: 200 })
+    }
+    if (url.pathname === '/mpesa/stkpushquery/v1/query') {
+      return new Response(JSON.stringify({ ResponseCode: '0', ResultCode: '0' }), { status: 200 })
+    }
+    throw new Error('Unexpected mocked Daraja endpoint')
+  }
+
+  try {
+    const owner = await register(base, { businessName: 'Concurrent Callback Mart' })
+    const subscription = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    const started = await api(base, 'POST', '/api/subscription/pay', {
+      token: owner.token,
+      body: { planId: subscription.plan.id, phoneNumber: '0712345678' },
+    })
+    const url = '/api/subscription/mpesa/callback?secret=test-callback-secret-0123456789abcdef'
+    const callbackBody = stkCallback(started.data.checkoutRequestId, {
+      amount: subscription.plan.monthly_price_kes,
+      receipt: 'CONCURRENT1',
+      merchantRequestId: 'MR-concurrent',
+    })
+    const responses = await Promise.all([
+      api(base, 'POST', url, { body: callbackBody }),
+      api(base, 'POST', url, { body: callbackBody }),
+    ])
+    assert.deepEqual(responses.map((response) => response.status), [200, 200])
+    const after = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
+    assert.equal(after.subscription.status, 'active')
+    assert.equal(after.payments[0].status, 'completed')
+    const end = Date.parse(after.subscription.current_period_end)
+    assert.ok(end > Date.now() && end < Date.now() + 32 * 24 * 60 * 60 * 1000)
+    const verifyDb = new Database(dbPath)
+    try {
+      assert.equal(verifyDb.prepare(
+        'SELECT COUNT(*) AS count FROM payment_transactions WHERE mpesa_receipt_number = ?',
+      ).get('CONCURRENT1').count, 1)
+    } finally {
+      verifyDb.close()
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const key of keys) {
+      if (previousEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = previousEnv[key]
+    }
+  }
+})
+
+test('subscription UI polls the returned payment ID and labels simulator and final states accurately', () => {
+  const page = fs.readFileSync(new URL('../src/pages/SubscriptionPage.tsx', import.meta.url), 'utf8')
+  const authPage = fs.readFileSync(new URL('../src/pages/AuthPages.tsx', import.meta.url), 'utf8')
+  const landingPage = fs.readFileSync(new URL('../src/pages/LandingPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /\/subscription\/payments\/\$\{started\.paymentId\}/)
+  assert.match(page, /Development simulator only: no real STK request or M-Pesa charge was made/)
+  assert.match(page, /Payment confirmed by the server/)
+  assert.match(page, /Payment failed\. The subscription was not activated\./)
+  assert.match(page, /Payment status is temporarily unavailable/)
+  assert.doesNotMatch(authPage, /Daraja 2\.0 Live|Instant settlements/)
+  assert.doesNotMatch(landingPage, /M-Pesa billing built in|Subscription payments use Safaricom Daraja STK Push/)
 })
