@@ -20,11 +20,17 @@ export function PurchasesPage() {
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [detail, setDetail] = useState<{ purchase: Purchase; items: { product_name: string; quantity: number; cost_price: number; line_total: number }[] } | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState<Purchase | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [detail, setDetail] = useState<{
+    purchase: Purchase
+    items: { product_name: string; quantity: number; cost_price: number; line_total: number }[]
+    reversals: { id: number; product_id: number; quantity: number; reversal_of_movement_id: number; notes: string; created_at: string }[]
+  } | null>(null)
+  const [confirmCancel, setConfirmCancel] = useState<Purchase | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
 
   const [form, setForm] = useState({
-    supplier_id: '', purchase_reference: '', invoice_reference: '', payment_status: 'unpaid', received_date: new Date().toISOString().slice(0, 10),
+    supplier_id: '', purchase_reference: '', invoice_reference: '', received_date: new Date().toISOString().slice(0, 10),
   })
   const [items, setItems] = useState<PurchaseItemInput[]>([{ product_id: '', quantity: 1, cost_price: 0 }])
 
@@ -56,14 +62,13 @@ export function PurchasesPage() {
         supplier_id: form.supplier_id ? Number(form.supplier_id) : null,
         purchase_reference: form.purchase_reference,
         invoice_reference: form.invoice_reference || null,
-        payment_status: form.payment_status,
         received_date: form.received_date || null,
         items: items.map((i) => ({ product_id: Number(i.product_id), quantity: Number(i.quantity), cost_price: Number(i.cost_price) })),
       })
       toast('success', 'Purchase recorded and stock received.')
       setOpen(false)
       setItems([{ product_id: '', quantity: 1, cost_price: 0 }])
-      setForm({ supplier_id: '', purchase_reference: '', invoice_reference: '', payment_status: 'unpaid', received_date: new Date().toISOString().slice(0, 10) })
+      setForm({ supplier_id: '', purchase_reference: '', invoice_reference: '', received_date: new Date().toISOString().slice(0, 10) })
       refresh()
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Could not record purchase.')
@@ -71,8 +76,30 @@ export function PurchasesPage() {
   }
 
   async function view(p: Purchase) {
-    const data = await api.get<{ purchase: Purchase; items: { product_name: string; quantity: number; cost_price: number; line_total: number }[] }>(`/purchases/${p.id}`)
+    const data = await api.get<{
+      purchase: Purchase
+      items: { product_name: string; quantity: number; cost_price: number; line_total: number }[]
+      reversals: { id: number; product_id: number; quantity: number; reversal_of_movement_id: number; notes: string; created_at: string }[]
+    }>(`/purchases/${p.id}`)
     setDetail(data)
+  }
+
+  async function cancelPurchase() {
+    if (!confirmCancel) return
+    if (!cancelReason.trim()) { toast('error', 'Enter a reason for cancellation.'); return }
+    setCancelling(true)
+    try {
+      const result = await api.post<{ reversalReference: string }>(
+        `/purchases/${confirmCancel.id}/cancel`,
+        { reason: cancelReason.trim() }
+      )
+      toast('success', `Purchase cancelled. Stock reversal ${result.reversalReference} recorded.`)
+      setConfirmCancel(null)
+      setCancelReason('')
+      refresh()
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'Could not cancel purchase.')
+    } finally { setCancelling(false) }
   }
 
   return (
@@ -110,7 +137,9 @@ export function PurchasesPage() {
                     <td className="px-5 py-3">
                       <div className="flex justify-end gap-1">
                         <button onClick={() => view(p)} className="p-1.5 rounded hover:bg-surface text-ink-700" title="View"><Eye size={16} /></button>
-                        <button onClick={() => setConfirmDelete(p)} className="p-1.5 rounded hover:bg-surface text-red-600" title="Delete"><Trash2 size={16} /></button>
+                        {p.status !== 'cancelled' && (
+                          <button onClick={() => { setConfirmCancel(p); setCancelReason('') }} className="p-1.5 rounded hover:bg-surface text-red-600" title="Cancel and reverse stock"><Trash2 size={16} /></button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -133,14 +162,8 @@ export function PurchasesPage() {
             <Field label="Purchase reference"><Input required value={form.purchase_reference} onChange={(e) => setForm({ ...form, purchase_reference: e.target.value })} placeholder="e.g. PO-2026-001" /></Field>
             <Field label="Invoice reference (optional)"><Input value={form.invoice_reference} onChange={(e) => setForm({ ...form, invoice_reference: e.target.value })} /></Field>
             <Field label="Received date"><Input type="date" value={form.received_date} onChange={(e) => setForm({ ...form, received_date: e.target.value })} /></Field>
-            <Field label="Payment status">
-              <Select value={form.payment_status} onChange={(e) => setForm({ ...form, payment_status: e.target.value })}>
-                <option value="unpaid">Unpaid</option>
-                <option value="partial">Partially paid</option>
-                <option value="paid">Paid</option>
-              </Select>
-            </Field>
           </div>
+          <p className="text-xs text-ink-500">Purchases are recorded as unpaid. Supplier payments cannot be recorded in this workflow yet.</p>
 
           <div>
             <p className="text-sm font-medium text-ink-700 mb-2">Items received</p>
@@ -197,20 +220,41 @@ export function PurchasesPage() {
               </tbody>
             </table>
             <p className="text-right font-bold">Total: {formatKES(detail.purchase.total_amount)}</p>
+            {detail.reversals.length > 0 && (
+              <div className="border-t border-border pt-3">
+                <p className="font-semibold mb-2">Stock reversal history</p>
+                {detail.reversals.map((movement) => (
+                  <p key={movement.id} className="text-xs text-ink-500">
+                    Reversal of movement {movement.reversal_of_movement_id}: product {movement.product_id}, quantity {Number(movement.quantity).toLocaleString()} — {movement.notes}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </Modal>
 
-      <Modal open={!!confirmDelete} onClose={() => setConfirmDelete(null)} title="Delete purchase?">
-        <p className="text-sm text-ink-700">Deleting <strong>{confirmDelete?.purchase_reference}</strong> removes the purchase record. Stock already received is <strong>not</strong> automatically reversed — use Stock Adjustments to correct quantities.</p>
-        <div className="flex justify-end gap-2 mt-6">
-          <Button variant="secondary" onClick={() => setConfirmDelete(null)}>Cancel</Button>
-          <Button variant="danger" onClick={async () => {
-            if (confirmDelete) {
-              try { await api.del(`/purchases/${confirmDelete.id}`); toast('success', 'Purchase deleted.'); setConfirmDelete(null); refresh() }
-              catch (err) { toast('error', err instanceof Error ? err.message : 'Could not delete.') }
-            }
-          }}>Delete</Button>
+      <Modal open={!!confirmCancel} onClose={() => {
+        if (cancelling) return
+        setConfirmCancel(null)
+        setCancelReason('')
+      }} title="Cancel purchase?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-700">
+            Cancel <strong>{confirmCancel?.purchase_reference}</strong>? This preserves the purchase and adds linked reversal movements. Cancellation is blocked if stock is no longer available or the purchase is marked paid or partially paid.
+          </p>
+          <Field label="Cancellation reason">
+            <Input maxLength={500} required value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button disabled={cancelling} variant="secondary" onClick={() => {
+              setConfirmCancel(null)
+              setCancelReason('')
+            }}>Keep purchase</Button>
+            <Button disabled={cancelling || !cancelReason.trim()} variant="danger" onClick={cancelPurchase}>
+              {cancelling ? 'Cancelling…' : 'Cancel and reverse stock'}
+            </Button>
+          </div>
         </div>
       </Modal>
     </div>

@@ -63,9 +63,9 @@ test('business B cannot see or mutate business A data', async () => {
   assert.equal(cust.status, 201)
   const repay = await api(base, 'POST', `/api/customers/${cust.data.id}/repay`, {
     token: b.token,
-    body: { amount: 5 },
+    body: { amount: 5, idempotencyKey: 'foreign-repayment' },
   })
-  assert.notEqual(repay.status, 200)
+  assert.equal(repay.status, 404)
 })
 
 test('public stats endpoint serves live aggregates without auth', async () => {

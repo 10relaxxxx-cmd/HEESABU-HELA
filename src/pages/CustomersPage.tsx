@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Plus, Search, Pencil, Trash2, Download, HandCoins } from 'lucide-react'
 import { Card, PageHeader, Button, Input, Field, Modal, EmptyState, Skeleton } from '@/components/ui'
 import { useCustomers, createCustomer, updateCustomer, deleteCustomer, recordRepayment } from '@/hooks/useCustomers'
@@ -18,6 +18,8 @@ export function CustomersPage() {
   const [repayFor, setRepayFor] = useState<Customer | null>(null)
   const [repayAmount, setRepayAmount] = useState('')
   const [repayMethod, setRepayMethod] = useState('cash')
+  const [repaying, setRepaying] = useState(false)
+  const repaymentRequest = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const filtered = useMemo(() => {
     if (!search.trim()) return customers
@@ -45,14 +47,21 @@ export function CustomersPage() {
   }
 
   async function submitRepayment() {
-    if (!repayFor) return
+    if (!repayFor || repaying) return
     const amt = Number(repayAmount)
-    if (!amt || amt <= 0) { toast('error', 'Enter a valid amount.'); return }
+    if (!Number.isFinite(amt) || amt <= 0) { toast('error', 'Enter a valid amount.'); return }
+    const fingerprint = JSON.stringify([repayFor.id, amt, repayMethod])
+    if (repaymentRequest.current?.fingerprint !== fingerprint) {
+      repaymentRequest.current = { fingerprint, key: crypto.randomUUID() }
+    }
+    setRepaying(true)
     try {
-      await recordRepayment(repayFor.id, amt, repayMethod)
+      await recordRepayment(repayFor.id, amt, repaymentRequest.current.key, repayMethod)
       toast('success', 'Repayment recorded.')
+      repaymentRequest.current = null
       setRepayFor(null); setRepayAmount(''); refresh()
     } catch (err) { toast('error', err instanceof Error ? err.message : 'Could not record repayment.') }
+    finally { setRepaying(false) }
   }
 
   function exportCSV() {
@@ -149,26 +158,33 @@ export function CustomersPage() {
         </form>
       </Modal>
 
-      <Modal open={!!repayFor} onClose={() => setRepayFor(null)} title={`Repayment — ${repayFor?.name ?? ''}`}>
+      <Modal open={!!repayFor} onClose={() => {
+        if (repaying) return
+        repaymentRequest.current = null
+        setRepayFor(null)
+      }} title={`Repayment — ${repayFor?.name ?? ''}`}>
         <div className="space-y-4">
           <p className="text-sm text-ink-700">Outstanding balance: <strong>{formatKES(repayFor?.outstanding_balance ?? 0)}</strong></p>
-          <Field label="Amount (KES)"><Input type="number" min="0.01" step="0.01" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} /></Field>
+          <Field label="Amount (KES)"><Input disabled={repaying} type="number" min="0.01" step="0.01" value={repayAmount} onChange={(e) => setRepayAmount(e.target.value)} /></Field>
           <Field label="Method">
-            <select value={repayMethod} onChange={(e) => setRepayMethod(e.target.value)} className="w-full px-3 py-2 border border-border rounded-lg text-sm">
+            <select disabled={repaying} value={repayMethod} onChange={(e) => setRepayMethod(e.target.value)} className="w-full px-3 py-2 border border-border rounded-lg text-sm">
               <option value="cash">Cash</option>
               <option value="mpesa">M-Pesa</option>
               <option value="bank">Bank transfer</option>
             </select>
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setRepayFor(null)}>Cancel</Button>
-            <Button onClick={submitRepayment}>Record repayment</Button>
+            <Button disabled={repaying} variant="secondary" onClick={() => {
+              repaymentRequest.current = null
+              setRepayFor(null)
+            }}>Cancel</Button>
+            <Button disabled={repaying} onClick={submitRepayment}>{repaying ? 'Recording…' : 'Record repayment'}</Button>
           </div>
         </div>
       </Modal>
 
       <Modal open={!!confirmDelete} onClose={() => setConfirmDelete(null)} title="Delete customer?">
-        <p className="text-sm text-ink-700">This will remove <strong>{confirmDelete?.name}</strong> and their payment history. Customers with outstanding balances or sales history should not be deleted.</p>
+        <p className="text-sm text-ink-700">Customers with outstanding balances or financial history cannot be deleted. This protects their sales and repayment records.</p>
         <div className="flex justify-end gap-2 mt-6">
           <Button variant="secondary" onClick={() => setConfirmDelete(null)}>Cancel</Button>
           <Button variant="danger" onClick={async () => {

@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AppLayout } from '@/components/Layout'
 import { ToastProvider } from '@/components/Toast'
 import { LandingPage } from '@/pages/LandingPage'
-import { AuthCallbackPage, PasswordResetPage, SignupPage, SigninPage } from '@/pages/AuthPages'
+import { SignupPage, SigninPage } from '@/pages/AuthPages'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { POSPage } from '@/pages/POSPage'
 import { ProductsPage } from '@/pages/ProductsPage'
@@ -34,9 +34,6 @@ export function App() {
           {/* Business registration & sign in */}
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/signin" element={<SigninPage />} />
-          <Route path="/auth/callback" element={<AuthCallbackPage />} />
-          <Route path="/reset-password" element={<PasswordResetPage />} />
-
           {/* Application */}
           <Route path="/app" element={<AppLayout />}>
             <Route index element={<DashboardPage />} />

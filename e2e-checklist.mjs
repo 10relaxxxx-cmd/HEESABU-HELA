@@ -133,7 +133,7 @@ try {
   ok('Trial badge shows', await page.locator('text=Trial').first().isVisible().catch(() => false))
   ok('M-Pesa pay button exists', await page.locator('button:has-text("with M-Pesa")').first().isVisible().catch(() => false))
 
-  // ── Sign out → auth guard: app requires sign-in now (DEMO_ACCESS=0) ──
+  // ── Sign out → auth guard: app requires a valid SQLite session ──
   await page.click('button[aria-haspopup="menu"]')
   await page.click('button:has-text("Sign out")')
   await page.waitForTimeout(800)

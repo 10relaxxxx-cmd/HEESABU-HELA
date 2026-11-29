@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.9",
-    "@supabase/supabase-js": "^2.109.0",
     "@tailwindcss/vite": "^4.3.5",
     "better-sqlite3": "^12.11.1",
     "cors": "^2.8.6",

@@ -8,8 +8,8 @@ import crypto from 'node:crypto'
 export async function startApp(extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-test-'))
   process.env.DB_PATH = path.join(dir, 'test.db')
+  process.env.AUTH_PROVIDER = 'sqlite'
   process.env.SEED_DEMO = '0' // never seed demo data in tests
-  process.env.DEMO_ACCESS = '0' // force authentication everywhere
   process.env.NODE_ENV = 'test'
   process.env.MPESA_SIM_DELAY_MS = process.env.MPESA_SIM_DELAY_MS || '60000' // sim must not auto-complete mid-test
   for (const key of [

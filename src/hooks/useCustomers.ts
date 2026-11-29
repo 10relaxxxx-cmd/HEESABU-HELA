@@ -29,6 +29,11 @@ export async function deleteCustomer(id: number) {
   await api.del(`/customers/${id}`)
 }
 
-export async function recordRepayment(customerId: number, amount: number, method = 'cash', reference?: string) {
-  await api.post(`/customers/${customerId}/repay`, { amount, method, reference: reference ?? null })
+export async function recordRepayment(customerId: number, amount: number, idempotencyKey: string, method = 'cash', reference?: string) {
+  await api.post(`/customers/${customerId}/repay`, {
+    amount,
+    method,
+    reference: reference ?? null,
+    idempotencyKey,
+  })
 }

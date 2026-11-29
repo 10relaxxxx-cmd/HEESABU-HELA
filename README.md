@@ -156,7 +156,7 @@ seeded from the database — prices are never hardcoded in the frontend.
 - [ ] Rate limiting on sensitive endpoints
 
 ### Phase 10 — Stop-ship Hardening ✅
-- [x] **AuthN/AuthZ**: every API route requires a session (Bearer token) unless public; `NODE_ENV=production` + `DEMO_ACCESS=0` → unauthenticated requests get **401** (no demo fallback); invalid/foreign membership → **403**
+- [x] **AuthN/AuthZ**: every non-public API route requires an active SQLite session (Bearer token); unauthenticated/expired/revoked sessions get **401**; invalid or suspended membership → **403**
 - [x] **Role-based authorization**: `requireRole()` guards all 31 mutating routes — catalogue (owner/admin/manager/inventory_manager), sales (+cashier), operations (+accountant), purchases, admin-only (settings/branches/employees/pay)
 - [x] **Subscription enforcement server-side**: trials are exactly **30 days**; past `trial_ends_at`/`current_period_end` the API flips status to `expired`, bootstrap reports `restricted: true`, and every mutating route returns **403 `SUBSCRIPTION_EXPIRED`** (reads stay open; `/subscription/pay` is exempt so renewal always works)
 - [x] **M-Pesa**: simulated activation is unreachable in production; live Daraja requests are disabled in this phase; callback completion remains server-side and idempotent
@@ -184,23 +184,22 @@ seeded from the database — prices are never hardcoded in the frontend.
 |---|---|---|
 | `PORT` | `3001` | API port |
 | `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
-| `DEMO_ACCESS` | on in dev | Set `0` to disable the unauthenticated demo fallback (always effectively off in production) |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
 | `MPESA_SIM_DELAY_MS` | `2500` | Dev simulator delay before the simulated STK callback |
 | `DARAJA_*` | unset (`DARAJA_ENV=sandbox` in `.env.example`) | Configure complete server-side credentials to initiate STK Push; the sandbox requires shortcode `174379`; unset in production → pay returns 501 |
 | `RESEND_API_KEY` | unset | Resend API key used to deliver support tickets |
 | `SUPPORT_EMAIL` | unset | Inbox that receives submitted support tickets |
 | `SUPPORT_FROM_EMAIL` | unset | Verified sender address for ticket emails |
-| `AUTH_PROVIDER` | `sqlite` | Keep SQLite active; PostgreSQL is not selected by the application yet |
+| `AUTH_PROVIDER` | `sqlite` | Only supported value; server startup rejects all other providers |
 | `DATABASE_URL` | unset | Server-only Neon/PostgreSQL URL used only by the explicit migration runner; SQLite startup ignores it |
 | `POSTGRES_POOL_MAX` | `5` | Maximum PostgreSQL pool size for the standalone migration/readiness tools (1–20) |
-| `VITE_AUTH_PROVIDER` | `sqlite` | Keep Express-managed authentication active |
 | `DARAJA_*` | unset | Live Daraja payments are disabled in this phase; do not configure production credentials |
 
-Supabase migration files, provider settings, and Edge Function code are
-historical/unselected scaffolding. Do not configure Supabase Auth or Edge
-Functions. The selected authentication remains Express-managed with scrypt
-password hashes and SHA-256-hashed random bearer sessions. See
+Supabase migration files and schema references are historical/unselected
+scaffolding; the old Supabase STK Edge Function is disabled. Supabase Auth is
+not an application authentication option. The selected authentication is
+Express-managed with scrypt password hashes and SHA-256-hashed random bearer
+sessions, stored and validated in SQLite. See
 [Neon-Migration-Plan.md](./Neon-Migration-Plan.md) and
 [Neon-Schema-Mapping.md](./Neon-Schema-Mapping.md) for the approved future
 PostgreSQL design and open decisions. `npm run db:pg:migrate` is a separate,
@@ -211,9 +210,10 @@ Daraja live payments are disabled for this phase. Keep all Daraja credentials
 and callback secrets empty and never put them in the frontend. The Neon
 migration foundation does not initiate STK Push requests or contact Safaricom.
 
-Support tickets can be submitted any time from **24/7 Support** in the app. Delivery
-uses the Resend email API; configure all three support variables above with a
-verified sender address for ticket submission to work.
+Support tickets can be submitted and tracked any time from **24/7 Support** in
+the app. Tickets are persisted in SQLite before Resend is attempted, so missing
+or failed email configuration does not lose a ticket. Configure all three
+support variables above with a verified sender address to deliver notifications.
 
 ## Testing
 

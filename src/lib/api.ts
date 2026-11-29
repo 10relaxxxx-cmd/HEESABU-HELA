@@ -1,6 +1,5 @@
 
 import { getAccessToken } from '@/lib/auth'
-import { useAppStore } from '@/store/appStore'
 
 // Local development defaults to /api.
 // Production can use VITE_API_URL, e.g. https://api.example.com/api.
@@ -8,16 +7,11 @@ const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, ''
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await getAccessToken()
-  const { business, activeBranchId } = useAppStore.getState()
 
   const headers = new Headers(init?.headers)
   headers.set('Content-Type', 'application/json')
 
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  if (business) headers.set('X-Business-ID', String(business.id))
-  if (activeBranchId !== null) {
-    headers.set('X-Branch-ID', String(activeBranchId))
-  }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
 

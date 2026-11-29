@@ -2,32 +2,23 @@
 // All financial and inventory operations are transactional and computed
 // server-side. The frontend never dictates totals or stock quantities.
 
+import { AUTH_PROVIDER } from './auth-provider.js'
 import express from 'express'
 import cors from 'cors'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
-import { createClient } from '@supabase/supabase-js'
 import { db, getBusiness, businessId, audit, runWithContext } from './db.js'
 import { seedIfEmpty } from './seed.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = process.env.PORT || 3001
-const AUTH_PROVIDER = process.env.AUTH_PROVIDER || 'sqlite'
-const SUPABASE_URL = process.env.SUPABASE_URL
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY
 
 app.use(cors())
 app.use(express.json())
 
-if (!['sqlite', 'supabase'].includes(AUTH_PROVIDER)) {
-  throw new Error('AUTH_PROVIDER must be either "sqlite" or "supabase".')
-}
-if (AUTH_PROVIDER === 'supabase' && (!SUPABASE_URL || !SUPABASE_ANON_KEY)) {
-  throw new Error('SUPABASE_URL and SUPABASE_ANON_KEY are required when AUTH_PROVIDER=supabase.')
-}
 if (AUTH_PROVIDER === 'sqlite') seedIfEmpty()
 
 const PUBLIC_PATHS = new Set([
@@ -63,144 +54,20 @@ function bearerToken(req) {
   return h.startsWith('Bearer ') ? h.slice(7) : null
 }
 
-async function resolveSupabaseContext(req, token) {
-  const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: `Bearer ${token}` } },
-  })
-  const { data: authData, error: authError } = await client.auth.getUser(token)
-  if (authError || !authData.user) {
-    return { status: 401, error: 'Authentication required.' }
-  }
-
-  const { data: memberships, error: membershipError } = await client
-    .from('business_members')
-    .select('id, business_id, user_id, email, full_name, role, status')
-    .eq('user_id', authData.user.id)
-    .eq('status', 'active')
-    .order('created_at', { ascending: true })
-  if (membershipError) throw membershipError
-
-  const requestedBusinessId = req.get('X-Business-ID')
-  const membership = requestedBusinessId
-    ? memberships?.find((item) => item.business_id === requestedBusinessId)
-    : memberships?.[0]
-  if (!membership) {
-    return {
-      status: 403,
-      error: memberships?.length
-        ? 'You do not have an active membership for this business.'
-        : 'Your account has no active business membership.',
-    }
-  }
-
-  const { data: business, error: businessError } = await client
-    .from('businesses')
-    .select('*')
-    .eq('id', membership.business_id)
-    .maybeSingle()
-  if (businessError) throw businessError
-  if (!business) return { status: 403, error: 'Business access is unavailable.' }
-
-  const { data: branches, error: branchesError } = await client
-    .from('branches')
-    .select('*')
-    .eq('business_id', membership.business_id)
-    .eq('is_active', true)
-    .order('is_default', { ascending: false })
-    .order('name')
-  if (branchesError) throw branchesError
-
-  const requestedBranchId = req.get('X-Branch-ID')
-  const activeBranch = requestedBranchId
-    ? branches?.find((item) => item.id === requestedBranchId)
-    : branches?.[0]
-  if (requestedBranchId && !activeBranch) {
-    return { status: 403, error: 'You do not have access to the selected branch.' }
-  }
-
-  const { data: profile, error: profileError } = await client
-    .from('profiles')
-    .select('id, full_name, email, phone, avatar_url')
-    .eq('id', authData.user.id)
-    .maybeSingle()
-  if (profileError) throw profileError
-
-  const { data: subscription, error: subscriptionError } = await client
-    .from('subscriptions')
-    .select('*')
-    .eq('business_id', membership.business_id)
-    .maybeSingle()
-  if (subscriptionError) throw subscriptionError
-
-  let plan = null
-  if (subscription?.plan_id) {
-    const { data, error } = await client.from('plans').select('*').eq('id', subscription.plan_id).maybeSingle()
-    if (error) throw error
-    plan = data
-  }
-
-  const expiry = subscription?.status === 'trial'
-    ? subscription.trial_ends_at
-    : subscription?.current_period_end
-  const restricted = !subscription
-  || ['expired', 'cancelled', 'past_due'].includes(subscription.status)
-  || (expiry ? new Date(expiry).getTime() < Date.now() : false)
-  return {
-    client,
-    user: authData.user,
-    business,
-    branches: branches ?? [],
-    activeBranch: activeBranch ?? null,
-    membership,
-    profile,
-    subscription,
-    plan,
-    restricted,
-  }
-}
-
-// Resolve business and branch memberships from PostgreSQL when Supabase Auth is enabled.
-app.use(async (req, res, next) => {
-  if (AUTH_PROVIDER === 'supabase') {
-    if (PUBLIC_PATHS.has(req.path)) return next()
-    const token = bearerToken(req)
-    if (!token) return res.status(401).json({ error: 'Authentication required.' })
-
-    try {
-      const context = await resolveSupabaseContext(req, token)
-      if (context.error) return res.status(context.status).json({ error: context.error })
-      req.supabaseAuth = context
-      req.role = context.membership.role
-      return runWithContext({ businessId: context.business.id }, next)
-    } catch (error) {
-      console.error('Supabase authentication or membership lookup failed.', error)
-      return res.status(503).json({ error: 'Unable to verify business access right now.' })
-    }
-  }
-
-  // SQLite session context remains available until the approved cutover.
+app.use((req, res, next) => {
+  if (PUBLIC_PATHS.has(req.path)) return next()
   const token = bearerToken(req)
-  let bid = null
-  if (token) {
-    const sess = db.prepare("SELECT * FROM sessions WHERE token_hash = ? AND expires_at > datetime('now')").get(sha256(token))
-    if (sess) {
-      req.session = sess
-      bid = sess.business_id
-    }
-  }
-  runWithContext({ businessId: bid }, next)
+  if (!token) return res.status(401).json({ error: 'Authentication required.' })
+  const sess = db.prepare("SELECT * FROM sessions WHERE token_hash = ? AND julianday(expires_at) > julianday('now')")
+    .get(sha256(token))
+  if (!sess) return res.status(401).json({ error: 'Authentication required.' })
+  req.session = sess
+  runWithContext({ businessId: sess.business_id }, next)
 })
-
-// Demo/development access: without a token, requests fall back to the seeded
-// demo business. NEVER enabled in production — a public SaaS must authenticate.
-function demoAccess() {
-  return process.env.NODE_ENV !== 'production' && process.env.DEMO_ACCESS !== '0'
-}
 
 // Resolve the caller's role in their business from the membership table.
 function resolveRole(req) {
-  if (!req.session) return demoAccess() ? 'owner' : null
+  if (!req.session) return null
   const user = db.prepare('SELECT email FROM users WHERE id = ?').get(req.session.user_id)
   if (!user) return null
   const m = db.prepare("SELECT role, status FROM business_members WHERE business_id = ? AND email = ?")
@@ -209,18 +76,13 @@ function resolveRole(req) {
   return m.role
 }
 
-// Stop-ship gate: in production every API call must carry a valid session.
+// Every non-public API call must carry a valid, active SQLite session.
 app.use((req, res, next) => {
   if (PUBLIC_PATHS.has(req.path)) return next()
-  if (req.supabaseAuth) return next()
   if (req.session) {
     const role = resolveRole(req)
     if (!role) return res.status(403).json({ error: 'Your account has no active membership for this business.' })
     req.role = role
-    return next()
-  }
-  if (demoAccess()) {
-    req.role = 'owner'
     return next()
   }
   return res.status(401).json({ error: 'Authentication required.' })
@@ -265,13 +127,7 @@ function subscriptionState(bid) {
   return { sub, restricted }
 }
 
-function requireActiveSubscription(req, res, next) {
-  if (req.supabaseAuth) {
-    if (req.supabaseAuth.restricted) {
-      return res.status(403).json({ error: 'Your subscription has expired. Renew to continue.', code: 'SUBSCRIPTION_EXPIRED' })
-    }
-    return next()
-  }
+function requireActiveSubscription(_req, res, next) {
   const bid = businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
   const { restricted } = subscriptionState(bid)
@@ -339,15 +195,16 @@ function generateSKU() {
  * Records a stock movement and updates the product balance.
  * MUST be called inside a db.transaction().
  */
-function recordStockMovement(bid, branchId, productId, type, qty, refType, refId, notes) {
+function recordStockMovement(bid, branchId, productId, type, qty, refType, refId, notes, reversalOfMovementId = null) {
   const product = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(productId, bid)
   if (!product) throw new Error('Product not found')
   assertBranchBelongsToBusiness(branchId, bid)
   const biz = db.prepare('SELECT allow_negative_stock FROM businesses WHERE id = ?').get(bid)
   const prev = Number(product.stock_quantity)
   const delta = Math.abs(Number(qty))
-  const next = ['sold', 'damaged', 'transfer_out'].includes(type) ? prev - delta : prev + delta
-  if (next < 0 && !bool(biz.allow_negative_stock)) {
+  const decreasesStock = ['sold', 'damaged', 'transfer_out', 'purchase_reversal'].includes(type)
+  const next = decreasesStock ? prev - delta : prev + delta
+  if (next < 0 && (!bool(biz.allow_negative_stock) || type === 'purchase_reversal')) {
     throw new Error(`Insufficient stock for ${product.name}: would go negative`)
   }
   db.prepare('UPDATE products SET stock_quantity = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
@@ -356,7 +213,7 @@ function recordStockMovement(bid, branchId, productId, type, qty, refType, refId
   // negative movements only adjust rows that already exist (untracked branches
   // never go negative — transfers pre-check the source branch).
   if (branchId) {
-    const signed = ['sold', 'damaged', 'transfer_out'].includes(type) ? -delta : delta
+    const signed = decreasesStock ? -delta : delta
     if (signed > 0) {
       db.prepare(
         `INSERT INTO branch_stock (branch_id, product_id, quantity) VALUES (?, ?, ?)
@@ -368,9 +225,18 @@ function recordStockMovement(bid, branchId, productId, type, qty, refType, refId
     }
   }
   db.prepare(
-    `INSERT INTO inventory_movements (business_id, branch_id, product_id, movement_type, quantity, previous_quantity, new_quantity, reference_type, reference_id, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(bid, branchId ?? null, productId, type, delta, prev, next, refType ?? null, refId ?? null, notes ?? null)
+    `INSERT INTO inventory_movements (
+       business_id, branch_id, product_id, movement_type, quantity,
+       previous_quantity, new_quantity, reference_type, reference_id,
+       reversal_of_movement_id, notes
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    bid, branchId ?? null, productId, type, delta, prev, next,
+    refType ?? null, refId ?? null,
+    type === 'purchase_reversal' ? reversalOfMovementId : null,
+    notes ?? null
+  )
   return next
 }
 
@@ -390,9 +256,6 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'hesabuhela-
 
 // ---------- auth routes ----------
 app.post('/api/auth/register', (req, res) => {
-  if (AUTH_PROVIDER === 'supabase') {
-    return res.status(410).json({ error: 'Registration is handled by Supabase Auth.' })
-  }
   const body = req.body || {}
   const businessName = String(body.businessName ?? '').trim()
   const ownerName = String(body.ownerName ?? '').trim()
@@ -443,9 +306,6 @@ app.post('/api/auth/register', (req, res) => {
 })
 
 app.post('/api/auth/login', (req, res) => {
-  if (AUTH_PROVIDER === 'supabase') {
-    return res.status(410).json({ error: 'Sign in is handled by Supabase Auth.' })
-  }
   const email = String(req.body?.email ?? '').trim().toLowerCase()
   const password = String(req.body?.password ?? '')
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' })
@@ -467,20 +327,13 @@ app.post('/api/auth/login', (req, res) => {
 })
 
 app.post('/api/auth/logout', (req, res) => {
-  if (AUTH_PROVIDER === 'supabase') {
-    return res.status(405).json({ error: 'Sign out through Supabase Auth.' })
-  }
-  const token = bearerToken(req)
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token))
+  db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ? AND business_id = ?')
+    .run(req.session.id, req.session.user_id, req.session.business_id)
   res.json({ ok: true })
 })
 
 // ---------- bootstrap (session context) ----------
 app.get('/api/bootstrap', (req, res) => {
-  if (req.supabaseAuth) {
-    const { business, branches, subscription, plan, membership, profile, restricted } = req.supabaseAuth
-    return res.json({ business, branches, subscription, plan, membership, profile, restricted })
-  }
   const business = normBusiness(getBusiness())
   if (!business) return res.json({ business: null, branches: [], subscription: null, plan: null, membership: null, profile: null })
   const bid = business.id
@@ -499,40 +352,14 @@ app.get('/api/plans', (_req, res) => {
 })
 
 // ---------- support tickets ----------
-app.post('/api/support/tickets', async (req, res) => {
-  const name = String(req.body?.name ?? '').trim()
-  const email = String(req.body?.email ?? '').trim()
-  const subject = String(req.body?.subject ?? '').trim().replace(/\s+/g, ' ')
-  const message = String(req.body?.message ?? '').trim()
-  const errors = []
-  if (!name || name.length > 120) errors.push('Enter your name (up to 120 characters).')
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    errors.push('Enter a valid reply-to email address.')
-  }
-  if (!subject || subject.length > 120) errors.push('Enter a subject (up to 120 characters).')
-  if (message.length < 10 || message.length > 5000) {
-    errors.push('Your message must be between 10 and 5000 characters.')
-  }
-  if (errors.length) return res.status(400).json({ error: errors.join(' ') })
+const SUPPORT_TICKET_CATEGORIES = new Set(['general', 'billing', 'technical', 'account', 'other'])
+const SUPPORT_TICKET_STATUSES = new Set([
+  'OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED',
+])
 
-  const { RESEND_API_KEY, SUPPORT_EMAIL, SUPPORT_FROM_EMAIL } = process.env
-  if (!RESEND_API_KEY || !SUPPORT_EMAIL || !SUPPORT_FROM_EMAIL) {
-    return res.status(503).json({
-      error: 'Support email is not configured. Please contact the service administrator.',
-    })
-  }
-
-  const ticketId = crypto.randomUUID()
-  const business = getBusiness()
-  const text = [
-    `Ticket: ${ticketId}`,
-    `Name: ${name}`,
-    `Reply-to: ${email}`,
-    `Business: ${business?.name ?? 'Unknown'}`,
-    `Business ID: ${business?.id ?? 'Unknown'}`,
-    '',
-    message,
-  ].join('\n')
+async function deliverSupportEmail({ to, replyTo, subject, text }) {
+  const { RESEND_API_KEY, SUPPORT_FROM_EMAIL } = process.env
+  if (!RESEND_API_KEY || !SUPPORT_FROM_EMAIL || !to) return 'not_configured'
 
   try {
     const response = await fetch('https://api.resend.com/emails', {
@@ -543,26 +370,251 @@ app.post('/api/support/tickets', async (req, res) => {
       },
       body: JSON.stringify({
         from: SUPPORT_FROM_EMAIL,
-        to: [SUPPORT_EMAIL],
-        reply_to: email,
-        subject: `[HESABU HELA Support #${ticketId}] ${subject}`,
+        to: [to],
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        subject,
         text,
       }),
       signal: AbortSignal.timeout(10000),
     })
     if (!response.ok) {
-      console.error(`Support ticket delivery failed with status ${response.status}.`)
-      return res.status(502).json({
-        error: 'Could not send your ticket right now. Please try again later.',
-      })
+      console.error(`Support email delivery failed with status ${response.status}.`)
+      return 'failed'
     }
-    return res.status(201).json({ ticketId })
-  } catch (error) {
-    console.error('Support ticket delivery failed:', error)
-    return res.status(502).json({
-      error: 'Could not send your ticket right now. Please try again later.',
+    return 'sent'
+  } catch {
+    console.error('Support email delivery failed due to a network error.')
+    return 'failed'
+  }
+}
+
+app.post('/api/support/tickets', async (req, res) => {
+  const name = String(req.body?.name ?? '').trim()
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  const subject = String(req.body?.subject ?? '').trim().replace(/\s+/g, ' ')
+  const message = String(req.body?.message ?? '').trim()
+  const category = String(req.body?.category ?? 'general').trim().toLowerCase()
+  const idempotencyKey = String(req.get('Idempotency-Key') ?? req.body?.idempotencyKey ?? '').trim()
+  const errors = []
+  if (!name || name.length > 120) errors.push('Enter your name (up to 120 characters).')
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errors.push('Enter a valid reply-to email address.')
+  }
+  if (!subject || subject.length > 120) errors.push('Enter a subject (up to 120 characters).')
+  if (message.length < 10 || message.length > 5000) {
+    errors.push('Your message must be between 10 and 5000 characters.')
+  }
+  if (!SUPPORT_TICKET_CATEGORIES.has(category)) errors.push('Choose a valid support category.')
+  if (!/^[a-zA-Z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    errors.push('A valid ticket submission key is required.')
+  }
+  if (errors.length) return res.status(400).json({ error: errors.join(' ') })
+
+  const bid = businessId()
+  const user = db.prepare('SELECT id, email FROM users WHERE id = ?').get(req.session.user_id)
+  if (!bid || !user) return res.status(403).json({ error: 'Your authenticated business context is unavailable.' })
+
+  const createTicket = db.transaction(() => {
+    const existing = db.prepare(`
+      SELECT t.id, t.ticket_ref, t.notification_status, t.status
+      FROM support_tickets t
+      WHERE t.business_id = ? AND t.created_by_user_id = ? AND t.idempotency_key = ?
+    `).get(bid, user.id, idempotencyKey)
+    if (existing) return { ...existing, duplicate: true }
+
+    const ticketRef = `HH-${crypto.randomUUID().toUpperCase()}`
+    const inserted = db.prepare(`
+      INSERT INTO support_tickets
+        (ticket_ref, business_id, created_by_user_id, contact_name, contact_email,
+         subject, message, category, priority, idempotency_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NORMAL', ?)
+    `).run(ticketRef, bid, user.id, name, email, subject, message, category, idempotencyKey)
+    const ticketId = Number(inserted.lastInsertRowid)
+    db.prepare(`
+      INSERT INTO support_ticket_events
+        (ticket_id, business_id, actor_user_id, actor_role, event_type, new_status, notification_status)
+      VALUES (?, ?, ?, ?, 'created', 'OPEN', 'pending')
+    `).run(ticketId, bid, user.id, req.role)
+    return { id: ticketId, ticket_ref: ticketRef, status: 'OPEN', duplicate: false }
+  })
+  const ticket = createTicket.immediate()
+  if (ticket.duplicate) {
+    return res.status(200).json({
+      ticketRef: ticket.ticket_ref,
+      status: ticket.status,
+      notificationStatus: ticket.notification_status,
+      duplicate: true,
     })
   }
+
+  const business = getBusiness()
+  const notificationStatus = await deliverSupportEmail({
+    to: process.env.SUPPORT_EMAIL,
+    replyTo: email,
+    subject: `[HESABU HELA Support ${ticket.ticket_ref}] ${subject}`,
+    text: [
+      `Ticket: ${ticket.ticket_ref}`,
+      `Business: ${business?.name ?? 'Unknown'}`,
+      `Name: ${name}`,
+      `Reply-to: ${email}`,
+      `Category: ${category}`,
+      '',
+      message,
+    ].join('\n'),
+  })
+  const updateNotification = db.transaction(() => {
+    db.prepare('UPDATE support_tickets SET notification_status = ? WHERE id = ? AND business_id = ?')
+      .run(notificationStatus, ticket.id, bid)
+    db.prepare(`
+      UPDATE support_ticket_events
+      SET notification_status = ?
+      WHERE ticket_id = ? AND business_id = ? AND event_type = 'created'
+    `).run(notificationStatus, ticket.id, bid)
+  })
+  updateNotification.immediate()
+  return res.status(201).json({
+    ticketRef: ticket.ticket_ref,
+    status: ticket.status,
+    notificationStatus,
+  })
+})
+
+app.get('/api/support/tickets', (req, res) => {
+  const bid = businessId()
+  const tickets = db.prepare(`
+    SELECT ticket_ref AS ticketRef, subject, category, priority, status,
+           created_at AS createdAt, updated_at AS updatedAt, resolved_at AS resolvedAt
+    FROM support_tickets
+    WHERE business_id = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT 100
+  `).all(bid)
+  res.json(tickets)
+})
+
+app.get('/api/support/tickets/:ticketRef', (req, res) => {
+  const bid = businessId()
+  const ticket = db.prepare(`
+    SELECT id, ticket_ref AS ticketRef, contact_name AS contactName,
+           contact_email AS contactEmail, subject, message, category, priority,
+           status, created_at AS createdAt, updated_at AS updatedAt,
+           resolved_at AS resolvedAt
+    FROM support_tickets
+    WHERE business_id = ? AND ticket_ref = ?
+  `).get(bid, req.params.ticketRef)
+  if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' })
+
+  const events = db.prepare(`
+    SELECT e.actor_role AS actorRole, e.event_type AS eventType,
+           e.previous_status AS previousStatus, e.new_status AS newStatus,
+           e.message, e.notification_status AS notificationStatus,
+           e.created_at AS createdAt, u.full_name AS actorName
+    FROM support_ticket_events e
+    JOIN users u ON u.id = e.actor_user_id
+    WHERE e.business_id = ? AND e.ticket_id = ?
+    ORDER BY e.created_at, e.id
+  `).all(bid, ticket.id)
+  const { id: _ticketId, ...ticketDetails } = ticket
+  res.json({ ticket: ticketDetails, events })
+})
+
+app.put('/api/support/tickets/:ticketRef/status', requireRole(...ADMIN_ROLES), (req, res) => {
+  const status = String(req.body?.status ?? '').trim().toUpperCase()
+  if (!SUPPORT_TICKET_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Choose a valid support ticket status.' })
+  }
+  const bid = businessId()
+  const updateStatus = db.transaction(() => {
+    const ticket = db.prepare(`
+      SELECT id, ticket_ref, status
+      FROM support_tickets
+      WHERE business_id = ? AND ticket_ref = ?
+    `).get(bid, req.params.ticketRef)
+    if (!ticket) return null
+    if (ticket.status === status) return { ...ticket, changed: false }
+
+    db.prepare(`
+      UPDATE support_tickets
+      SET status = ?, updated_at = datetime('now'),
+          resolved_at = CASE
+            WHEN ? IN ('RESOLVED', 'CLOSED') THEN COALESCE(resolved_at, datetime('now'))
+            ELSE NULL
+          END
+      WHERE id = ? AND business_id = ?
+    `).run(status, status, ticket.id, bid)
+    db.prepare(`
+      INSERT INTO support_ticket_events
+        (ticket_id, business_id, actor_user_id, actor_role, event_type, previous_status, new_status)
+      VALUES (?, ?, ?, ?, 'status_changed', ?, ?)
+    `).run(ticket.id, bid, req.session.user_id, req.role, ticket.status, status)
+    return { ...ticket, status, changed: true }
+  })
+  const ticket = updateStatus.immediate()
+  if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' })
+  res.json({ ticketRef: ticket.ticket_ref, status: ticket.status, changed: ticket.changed })
+})
+
+app.post('/api/support/tickets/:ticketRef/responses', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const message = String(req.body?.message ?? '').trim()
+  const idempotencyKey = String(req.get('Idempotency-Key') ?? req.body?.idempotencyKey ?? '').trim()
+  const errors = []
+  if (message.length < 10 || message.length > 5000) {
+    errors.push('The response must be between 10 and 5000 characters.')
+  }
+  if (!/^[a-zA-Z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    errors.push('A valid response submission key is required.')
+  }
+  if (errors.length) return res.status(400).json({ error: errors.join(' ') })
+
+  const bid = businessId()
+  const addResponse = db.transaction(() => {
+    const ticket = db.prepare(`
+      SELECT id, ticket_ref, contact_email
+      FROM support_tickets
+      WHERE business_id = ? AND ticket_ref = ?
+    `).get(bid, req.params.ticketRef)
+    if (!ticket) return null
+    const existing = db.prepare(`
+      SELECT id, notification_status
+      FROM support_ticket_events
+      WHERE ticket_id = ? AND actor_user_id = ? AND idempotency_key = ?
+    `).get(ticket.id, req.session.user_id, idempotencyKey)
+    if (existing) return { ...ticket, eventId: existing.id, notificationStatus: existing.notification_status, duplicate: true }
+
+    const inserted = db.prepare(`
+      INSERT INTO support_ticket_events
+        (ticket_id, business_id, actor_user_id, actor_role, event_type, message,
+         idempotency_key, notification_status)
+      VALUES (?, ?, ?, ?, 'response_added', ?, ?, 'pending')
+    `).run(ticket.id, bid, req.session.user_id, req.role, message, idempotencyKey)
+    db.prepare('UPDATE support_tickets SET updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
+      .run(ticket.id, bid)
+    return { ...ticket, eventId: Number(inserted.lastInsertRowid), duplicate: false }
+  })
+  const response = addResponse.immediate()
+  if (!response) return res.status(404).json({ error: 'Support ticket not found.' })
+  if (response.duplicate) {
+    return res.status(200).json({
+      ticketRef: response.ticket_ref,
+      notificationStatus: response.notificationStatus,
+      duplicate: true,
+    })
+  }
+
+  const notificationStatus = await deliverSupportEmail({
+    to: response.contact_email,
+    replyTo: process.env.SUPPORT_EMAIL,
+    subject: `[HESABU HELA Support ${response.ticket_ref}] A response to your ticket`,
+    text: `A business administrator has responded to ticket ${response.ticket_ref}:\n\n${message}`,
+  })
+  db.transaction(() => {
+    db.prepare('UPDATE support_ticket_events SET notification_status = ? WHERE id = ? AND business_id = ?')
+      .run(notificationStatus, response.eventId, bid)
+  }).immediate()
+  res.status(201).json({
+    ticketRef: response.ticket_ref,
+    notificationStatus,
+  })
 })
 
 // ---------- public landing stats ----------
@@ -734,6 +786,9 @@ app.get('/api/inventory/movements', (req, res) => {
 app.post('/api/inventory/adjust', requireRole(...CATALOG_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const { branchId, productId, movementType, quantity, notes } = req.body
+  if (movementType === 'purchase_reversal') {
+    return res.status(400).json({ error: 'Purchase reversals must be created by cancelling the purchase.' })
+  }
   if (!productId || !movementType || !(Number(quantity) > 0)) {
     return res.status(400).json({ error: 'Product, movement type and a positive quantity are required' })
   }
@@ -766,6 +821,9 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
   const bid = requireBusiness(res)
   if (!bid) return
 
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body
+    : {}
   const {
     branchId,
     customerId,
@@ -773,7 +831,7 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
     payments: submittedPayments,
     discountTotal,
     idempotencyKey,
-  } = req.body
+  } = body
 
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Cart is empty' })
@@ -794,17 +852,21 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
     }
 
     const method = String(payment.method ?? '').trim()
-    const amount = Number(payment.amount)
+    const amount = payment.amount
     const reference = payment.reference == null
       ? null
       : String(payment.reference).trim()
 
-    if (!method || method.length > 50) {
+    if (!['cash', 'mpesa', 'bank', 'card'].includes(method)) {
       return res.status(400).json({ error: 'A valid payment method is required.' })
     }
 
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'Payment amounts must be positive valid numbers.' })
+    }
+
+    if ('status' in payment || 'payment_status' in payment) {
+      return res.status(400).json({ error: 'Payment status is determined by the server.' })
     }
 
     if (reference && reference.length > 200) {
@@ -836,16 +898,26 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
       const lines = []
 
       for (const item of items) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Invalid sale item')
+        }
         const p = db.prepare(
           'SELECT * FROM products WHERE id = ? AND business_id = ?'
         ).get(item.product_id, bid)
 
         if (!p) throw new Error('Product not found')
 
-        const qty = Number(item.quantity)
+        const qty = item.quantity
 
-        if (!Number.isFinite(qty) || qty <= 0) {
+        if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0) {
           throw new Error('Invalid quantity')
+        }
+
+        const unitPrice = Number(p.selling_price)
+        const taxRate = Number(p.tax_rate)
+        if (!Number.isFinite(unitPrice) || unitPrice < 0 ||
+          !Number.isFinite(taxRate) || taxRate < 0) {
+          throw new Error(`Invalid pricing for ${p.name}`)
         }
 
         if (Number(p.stock_quantity) < qty) {
@@ -858,9 +930,15 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
           }
         }
 
-        const line = qty * Number(p.selling_price)
-        const tax = line * (Number(p.tax_rate) / 100)
+        const line = qty * unitPrice
+        const tax = line * (taxRate / 100)
+        const itemDiscount = item.discount_amount ?? 0
 
+        if (!Number.isFinite(line) || !Number.isFinite(tax) ||
+          typeof itemDiscount !== 'number' || !Number.isFinite(itemDiscount) ||
+          itemDiscount < 0 || itemDiscount > line) {
+          throw new Error('Invalid sale item amount or discount')
+        }
         subtotal += line
         taxTotal += tax
 
@@ -869,18 +947,39 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
           qty,
           line,
           tax,
-          discount: Number(item.discount_amount) || 0,
+          itemDiscount,
+          orderDiscount: 0,
         })
       }
 
-      const requestedDiscount = Number(discountTotal ?? 0)
+      const requestedDiscount = discountTotal ?? 0
 
-      if (!Number.isFinite(requestedDiscount) || requestedDiscount < 0) {
+      if (typeof requestedDiscount !== 'number' || !Number.isFinite(requestedDiscount) ||
+        requestedDiscount < 0) {
         throw new Error('Invalid sale discount')
       }
 
-      const discount = Math.min(requestedDiscount, subtotal)
-      const total = Math.max(0, subtotal - discount + taxTotal)
+      const itemDiscountTotal = lines.reduce((sum, line) => sum + line.itemDiscount, 0)
+      const discount = itemDiscountTotal + Math.min(requestedDiscount, subtotal - itemDiscountTotal)
+      if (!Number.isFinite(subtotal) || !Number.isFinite(taxTotal) ||
+        !Number.isFinite(itemDiscountTotal) || !Number.isFinite(discount)) {
+        throw new Error('Invalid sale totals')
+      }
+      let orderDiscountRemaining = discount - itemDiscountTotal
+      const remainingSubtotal = subtotal - itemDiscountTotal
+      let allocatedOrderDiscount = 0
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]
+        const remainingLine = line.line - line.itemDiscount
+        const allocation = index === lines.length - 1
+          ? orderDiscountRemaining - allocatedOrderDiscount
+          : remainingSubtotal > 0 ? orderDiscountRemaining * (remainingLine / remainingSubtotal) : 0
+        line.orderDiscount = allocation
+        allocatedOrderDiscount += allocation
+      }
+      const lineTotals = lines.map((line) => line.line - line.itemDiscount - line.orderDiscount)
+      const total = lines.reduce((sum, line, index) => sum + lineTotals[index] + line.tax, 0)
+      if (!Number.isFinite(total)) throw new Error('Invalid sale total')
 
       const paid = validatedPayments.reduce(
         (sum, payment) => sum + payment.amount,
@@ -891,8 +990,45 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
         throw new Error('Invalid total payment amount')
       }
 
-      if (paid > total + 0.000001) {
+      const paymentTolerance = Number.EPSILON * Math.max(1, Math.abs(total), Math.abs(paid)) * 4
+      if (paid > total + paymentTolerance) {
         throw new Error('Payment exceeds the sale total')
+      }
+
+      const rawOutstanding = Math.max(0, total - paid)
+      const outstanding = rawOutstanding <= paymentTolerance ? 0 : rawOutstanding
+      const status = outstanding === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid'
+      const requestedPaymentStatus = body.payment_status ?? body.paymentStatus
+      if (requestedPaymentStatus !== undefined &&
+        (!['paid', 'partial', 'unpaid'].includes(requestedPaymentStatus) ||
+          requestedPaymentStatus !== status)) {
+        throw new Error('Payment status does not match the amount paid')
+      }
+      if (outstanding > 0 && !customerId) {
+        throw new Error('A customer is required for credit sales')
+      }
+
+      let customer = null
+      if (customerId) {
+        customer = db.prepare(
+          'SELECT * FROM customers WHERE id = ? AND business_id = ?'
+        ).get(customerId, bid)
+        if (!customer) throw new Error('Customer not found')
+      }
+
+      if (outstanding > 0) {
+        const creditLimit = Number(customer.credit_limit ?? 0)
+        const currentBalance = Number(customer.outstanding_balance ?? 0)
+        if (!Number.isFinite(creditLimit) || creditLimit < 0 ||
+          !Number.isFinite(currentBalance) || currentBalance < 0) {
+          throw new Error('Customer credit settings are invalid')
+        }
+        const proposedExposure = currentBalance + outstanding
+        const creditTolerance = Number.EPSILON *
+          Math.max(1, Math.abs(proposedExposure), Math.abs(creditLimit)) * 4
+        if (proposedExposure > creditLimit + creditTolerance) {
+          throw new Error('Credit limit exceeded')
+        }
       }
 
       const count = db.prepare(
@@ -900,8 +1036,6 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
       ).get(bid).c
 
       const receipt = `RCP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(count + 1).padStart(5, '0')}`
-
-      const status = paid >= total ? 'paid' : paid > 0 ? 'partial' : 'unpaid'
 
       const sale = db.prepare(
         `INSERT INTO sales (
@@ -920,7 +1054,7 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
         taxTotal,
         total,
         paid,
-        Math.max(0, total - paid),
+        outstanding,
         status,
         idempotencyKey ?? null
       )
@@ -941,9 +1075,9 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
           l.qty,
           l.p.selling_price,
           l.p.cost_price,
-          l.discount,
+          l.itemDiscount + l.orderDiscount,
           l.tax,
-          l.line - l.discount
+          l.line - l.itemDiscount - l.orderDiscount
         )
 
         recordStockMovement(
@@ -970,7 +1104,7 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
         )
       }
 
-      if (customerId) {
+      if (customer) {
         db.prepare(
           `UPDATE customers
            SET outstanding_balance = outstanding_balance + ?,
@@ -979,7 +1113,7 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
                updated_at = datetime('now')
            WHERE id = ? AND business_id = ?`
         ).run(
-          Math.max(0, total - paid),
+          outstanding,
           total,
           customerId,
           bid
@@ -991,7 +1125,7 @@ app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscri
       return saleId
     })
 
-    const saleId = tx()
+    const saleId = tx.immediate()
 
     res.status(201).json({ saleId })
 
@@ -1026,27 +1160,215 @@ app.put('/api/customers/:id', requireRole(...SELL_ROLES), requireActiveSubscript
 })
 app.delete('/api/customers/:id', requireRole(...SELL_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  db.prepare('DELETE FROM customers WHERE id = ? AND business_id = ?').run(req.params.id, bid)
+  const customer = db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(req.params.id, bid)
+  if (!customer) return res.status(404).json({ error: 'Customer not found' })
+  const hasFinancialHistory = Number(customer.outstanding_balance) > 0
+    || db.prepare('SELECT 1 FROM sales WHERE business_id = ? AND customer_id = ? LIMIT 1').get(bid, customer.id)
+    || db.prepare('SELECT 1 FROM customer_payments WHERE business_id = ? AND customer_id = ? LIMIT 1').get(bid, customer.id)
+  if (hasFinancialHistory) {
+    return res.status(409).json({ error: 'Customers with balances or financial history cannot be deleted.' })
+  }
+  db.prepare('DELETE FROM customers WHERE id = ? AND business_id = ?').run(customer.id, bid)
   res.json({ ok: true })
 })
 app.post('/api/customers/:id/repay', requireRole(...SELL_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  const { amount, method, reference } = req.body
-  const amt = Number(amount)
-  if (!(amt > 0)) return res.status(400).json({ error: 'Amount must be positive' })
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body
+    : {}
+  const customerId = Number(req.params.id)
+  const amount = body.amount
+  const method = body.method ?? 'cash'
+  const reference = body.reference == null
+    ? null
+    : typeof body.reference === 'string'
+      ? body.reference.trim()
+      : ''
+  const idempotencyKey = typeof body.idempotencyKey === 'string'
+    ? body.idempotencyKey.trim()
+    : ''
+  if (!Number.isSafeInteger(customerId) || customerId <= 0) {
+    return res.status(400).json({ error: 'Invalid customer ID.' })
+  }
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: 'Repayment amount must be a positive valid number.' })
+  }
+  if (!['cash', 'mpesa', 'bank', 'card'].includes(method)) {
+    return res.status(400).json({ error: 'A valid repayment method is required.' })
+  }
+  if (reference === '' && body.reference != null) {
+    return res.status(400).json({ error: 'Repayment reference must be text.' })
+  }
+  if (reference !== null && reference.length > 200) {
+    return res.status(400).json({ error: 'Repayment reference is too long.' })
+  }
+  if (!idempotencyKey || idempotencyKey.length > 200) {
+    return res.status(400).json({ error: 'A valid repayment idempotency key is required.' })
+  }
+
   try {
     const tx = db.transaction(() => {
-      const c = db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(req.params.id, bid)
-      if (!c) throw new Error('Customer not found')
-      if (amt > Number(c.outstanding_balance)) throw new Error('Payment exceeds outstanding balance')
-      db.prepare('INSERT INTO customer_payments (business_id, customer_id, amount, method, reference) VALUES (?, ?, ?, ?, ?)')
-        .run(bid, req.params.id, amt, method || 'cash', reference || null)
-      db.prepare('UPDATE customers SET outstanding_balance = outstanding_balance - ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
-        .run(amt, req.params.id, bid)
-      audit(bid, 'customer.repay', 'customer', Number(req.params.id), { amount: amt })
+      const previous = db.prepare(
+        'SELECT * FROM customer_payments WHERE business_id = ? AND idempotency_key = ?'
+      ).get(bid, idempotencyKey)
+      if (previous) {
+        const amountTolerance = Number.EPSILON *
+          Math.max(1, Math.abs(Number(previous.amount)), Math.abs(amount)) * 8
+        if (previous.customer_id !== customerId ||
+          Math.abs(Number(previous.amount) - amount) > amountTolerance ||
+          previous.method !== method || previous.reference !== reference) {
+          return { conflict: true }
+        }
+        const allocations = db.prepare(`
+          SELECT sale_id AS saleId, opening_balance_id AS openingBalanceId, amount
+          FROM customer_payment_allocations
+          WHERE business_id = ? AND customer_payment_id = ?
+          ORDER BY id
+        `).all(bid, previous.id)
+        return { paymentId: previous.id, allocations, deduplicated: true }
+      }
+
+      const c = db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(customerId, bid)
+      if (!c) return { notFound: true }
+      const customerBalance = Number(c.outstanding_balance)
+      if (!Number.isFinite(customerBalance) || customerBalance < 0) {
+        throw new Error('Customer outstanding balance is invalid')
+      }
+
+      const sales = db.prepare(`
+        SELECT id, total, amount_paid, outstanding_balance, payment_status
+        FROM sales
+        WHERE business_id = ? AND customer_id = ? AND status != 'voided'
+        ORDER BY sale_date ASC, id ASC
+      `).all(bid, customerId).map((sale) => ({
+        ...sale,
+        total: Number(sale.total),
+        amountPaid: Number(sale.amount_paid),
+        outstanding: Number(sale.outstanding_balance),
+      }))
+      const openingBalance = db.prepare(`
+        SELECT id, remaining_balance
+        FROM customer_opening_balances
+        WHERE business_id = ? AND customer_id = ?
+      `).get(bid, customerId) ?? null
+      const openingOutstanding = Number(openingBalance?.remaining_balance ?? 0)
+      if (!Number.isFinite(openingOutstanding) || openingOutstanding < 0 ||
+        sales.some((sale) => !Number.isFinite(sale.total) ||
+          !Number.isFinite(sale.outstanding) || sale.outstanding < 0 || sale.outstanding > sale.total)) {
+        throw new Error('Customer credit ledger is invalid')
+      }
+
+      const ledgerBalance = sales.reduce((sum, sale) => sum + sale.outstanding, 0) + openingOutstanding
+      const tolerance = Number.EPSILON *
+        Math.max(1, Math.abs(customerBalance), Math.abs(ledgerBalance), Math.abs(amount)) * 8
+      if (sales.some((sale) => !Number.isFinite(sale.total) ||
+        !Number.isFinite(sale.amountPaid) || !Number.isFinite(sale.outstanding) ||
+        sale.total < 0 || sale.amountPaid < 0 || sale.outstanding < 0 ||
+        sale.outstanding > sale.total ||
+        Math.abs(sale.total - sale.amountPaid - sale.outstanding) > tolerance ||
+        sale.payment_status !== (sale.outstanding === 0
+          ? 'paid'
+          : sale.amountPaid > 0
+            ? 'partial'
+            : 'unpaid'))) {
+        throw new Error('Customer sale balances are invalid')
+      }
+      if (Math.abs(customerBalance - ledgerBalance) > tolerance) {
+        throw new Error('Customer balance does not match the credit ledger; manual reconciliation is required.')
+      }
+      if (amount > customerBalance + tolerance) {
+        throw new Error('Payment exceeds outstanding balance')
+      }
+
+      const acceptedAmount = Math.min(amount, customerBalance)
+      const payment = db.prepare(`
+        INSERT INTO customer_payments
+          (business_id, customer_id, amount, method, reference, idempotency_key)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(bid, customerId, acceptedAmount, method, reference, idempotencyKey)
+      const paymentId = Number(payment.lastInsertRowid)
+      let remaining = acceptedAmount
+      const allocations = []
+
+      for (const sale of sales) {
+        if (remaining <= 0) break
+        const allocation = Math.min(remaining, sale.outstanding)
+        if (allocation <= 0) continue
+        const rawOutstanding = sale.outstanding - allocation
+        const outstanding = rawOutstanding <= tolerance ? 0 : rawOutstanding
+        const amountPaid = sale.total - outstanding
+        const status = outstanding === 0 ? 'paid' : amountPaid > 0 ? 'partial' : 'unpaid'
+        db.prepare(`
+          UPDATE sales
+          SET amount_paid = ?, outstanding_balance = ?, payment_status = ?
+          WHERE id = ? AND business_id = ? AND customer_id = ?
+        `).run(amountPaid, outstanding, status, sale.id, bid, customerId)
+        db.prepare(`
+          INSERT INTO customer_payment_allocations
+            (business_id, customer_id, customer_payment_id, sale_id, amount)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(bid, customerId, paymentId, sale.id, allocation)
+        allocations.push({ saleId: sale.id, openingBalanceId: null, amount: allocation })
+        remaining -= allocation
+      }
+
+      if (remaining > 0) {
+        if (!openingBalance || remaining > openingOutstanding + tolerance) {
+          throw new Error('Repayment could not be fully allocated to outstanding balances')
+        }
+        const allocation = Math.min(remaining, openingOutstanding)
+        const rawOpeningRemaining = openingOutstanding - allocation
+        const openingRemainingAfter = rawOpeningRemaining <= tolerance ? 0 : rawOpeningRemaining
+        db.prepare(`
+          UPDATE customer_opening_balances
+          SET remaining_balance = ?, updated_at = datetime('now')
+          WHERE id = ? AND business_id = ? AND customer_id = ?
+        `).run(openingRemainingAfter, openingBalance.id, bid, customerId)
+        db.prepare(`
+          INSERT INTO customer_payment_allocations
+            (business_id, customer_id, customer_payment_id, opening_balance_id, amount)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(bid, customerId, paymentId, openingBalance.id, allocation)
+        allocations.push({ saleId: null, openingBalanceId: openingBalance.id, amount: allocation })
+        remaining -= allocation
+      }
+      if (remaining > tolerance) {
+        throw new Error('Repayment could not be fully allocated')
+      }
+      const allocatedAmount = allocations.reduce((sum, allocation) => sum + allocation.amount, 0)
+      if (Math.abs(allocatedAmount - acceptedAmount) > tolerance) {
+        throw new Error('Repayment allocations do not match the recorded payment')
+      }
+
+      const remainingSales = db.prepare(`
+        SELECT COALESCE(SUM(outstanding_balance), 0) AS balance
+        FROM sales
+        WHERE business_id = ? AND customer_id = ? AND status != 'voided'
+      `).get(bid, customerId).balance
+      const remainingOpening = openingBalance
+        ? db.prepare('SELECT remaining_balance FROM customer_opening_balances WHERE id = ? AND business_id = ?').get(openingBalance.id, bid).remaining_balance
+        : 0
+      const reconciledBalance = Number(remainingSales) + Number(remainingOpening)
+      if (Math.abs(customerBalance - acceptedAmount - reconciledBalance) > tolerance) {
+        throw new Error('Repayment allocation did not reconcile the customer balance')
+      }
+      db.prepare(`
+        UPDATE customers SET outstanding_balance = ?, updated_at = datetime('now')
+        WHERE id = ? AND business_id = ?
+      `).run(reconciledBalance, customerId, bid)
+      audit(bid, 'customer.repay', 'customer_payments', paymentId, {
+        amount: acceptedAmount,
+        allocations,
+        reference,
+      })
+      return { paymentId, allocations, deduplicated: false }
     })
-    tx()
-    res.json({ ok: true })
+    const result = tx.immediate()
+    if (result.notFound) return res.status(404).json({ error: 'Customer not found.' })
+    if (result.conflict) {
+      return res.status(409).json({ error: 'Repayment idempotency key was already used for a different request.' })
+    }
+    res.json({ ok: true, ...result })
   } catch (e) { res.status(400).json({ error: e.message }) }
 })
 
@@ -1091,44 +1413,331 @@ app.get('/api/purchases/:id', (req, res) => {
   const items = db.prepare(
     `SELECT pi.*, p.name AS product_name FROM purchase_items pi JOIN products p ON p.id = pi.product_id WHERE pi.purchase_id = ?`
   ).all(req.params.id)
-  res.json({ purchase, items })
+  const reversals = db.prepare(`
+    SELECT id, product_id, branch_id, quantity, reversal_of_movement_id, notes, created_at
+    FROM inventory_movements
+    WHERE business_id = ? AND reference_type = 'purchase_reversal' AND reference_id = ?
+    ORDER BY id
+  `).all(bid, purchase.id)
+  res.json({ purchase, items, reversals })
 })
 app.post('/api/purchases', requireRole(...PURCHASE_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  const b = req.body
-  if (!b.purchase_reference?.trim()) return res.status(400).json({ error: 'Purchase reference is required' })
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const purchaseReference = typeof b.purchase_reference === 'string' ? b.purchase_reference.trim() : ''
+  if (!purchaseReference) return res.status(400).json({ error: 'Purchase reference is required' })
   if (!Array.isArray(b.items) || b.items.length === 0) return res.status(400).json({ error: 'Add at least one item' })
+  if (b.payment_status !== undefined && b.payment_status !== 'unpaid') {
+    return res.status(400).json({ error: 'Purchase payments are not supported; new purchases must remain unpaid.' })
+  }
+  if (b.amount_paid !== undefined && (!Number.isFinite(Number(b.amount_paid)) || Number(b.amount_paid) !== 0)) {
+    return res.status(400).json({ error: 'Purchase payments are not supported.' })
+  }
   try {
     const tx = db.transaction(() => {
       assertBranchBelongsToBusiness(b.branch_id, bid)
       assertOptionalEntityBelongsToBusiness('suppliers', b.supplier_id, bid, 'Supplier')
-      const total = b.items.reduce((s, i) => s + Number(i.quantity) * Number(i.cost_price), 0)
+      const costsByProduct = new Map()
+      const validatedItems = b.items.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Invalid purchase item')
+        const productId = Number(item.product_id)
+        const quantity = Number(item.quantity)
+        const costPrice = Number(item.cost_price)
+        if (!Number.isSafeInteger(productId) || productId <= 0 ||
+          !Number.isFinite(quantity) || quantity <= 0 ||
+          !Number.isFinite(costPrice) || costPrice < 0) {
+          throw new Error('Purchase items require a valid product, positive quantity and non-negative cost.')
+        }
+        const product = db.prepare(
+          'SELECT id, cost_price FROM products WHERE id = ? AND business_id = ?'
+        ).get(productId, bid)
+        if (!product) throw new Error('Product not found')
+        const previousCostPrice = costsByProduct.has(productId)
+          ? costsByProduct.get(productId)
+          : Number(product.cost_price)
+        if (!Number.isFinite(previousCostPrice) || previousCostPrice < 0) {
+          throw new Error(`Product ${productId} has an invalid cost price`)
+        }
+        costsByProduct.set(productId, costPrice)
+        return {
+          productId,
+          quantity,
+          costPrice,
+          previousCostPrice,
+          lineTotal: quantity * costPrice,
+        }
+      })
+      const total = validatedItems.reduce((sum, item) => sum + item.lineTotal, 0)
+      if (!Number.isFinite(total)) throw new Error('Purchase total is invalid')
       const purchase = db.prepare(
         `INSERT INTO purchases (business_id, branch_id, supplier_id, purchase_reference, invoice_reference, status, payment_status, total_amount, received_date)
          VALUES (?, ?, ?, ?, ?, 'received', ?, ?, ?)`
-      ).run(bid, b.branch_id ?? null, b.supplier_id ?? null, b.purchase_reference.trim(), b.invoice_reference || null, b.payment_status || 'unpaid', total, b.received_date || null)
+      ).run(bid, b.branch_id ?? null, b.supplier_id ?? null, purchaseReference, b.invoice_reference || null, 'unpaid', total, b.received_date || null)
       const purchaseId = Number(purchase.lastInsertRowid)
-      for (const item of b.items) {
-        const qty = Number(item.quantity), cost = Number(item.cost_price)
-        if (!(qty > 0)) throw new Error('Invalid quantity')
-        db.prepare('INSERT INTO purchase_items (purchase_id, product_id, quantity, cost_price, line_total) VALUES (?, ?, ?, ?, ?)')
-          .run(purchaseId, item.product_id, qty, cost, qty * cost)
-        recordStockMovement(bid, b.branch_id ?? null, Number(item.product_id), 'received', qty, 'purchase', purchaseId, `Purchase ${b.purchase_reference}`)
-        // Latest purchase cost becomes the product cost price.
+      for (const item of validatedItems) {
+        db.prepare(`
+          INSERT INTO purchase_items
+            (purchase_id, product_id, quantity, cost_price, previous_cost_price, line_total)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+          purchaseId,
+          item.productId,
+          item.quantity,
+          item.costPrice,
+          item.previousCostPrice,
+          item.lineTotal
+        )
+        recordStockMovement(
+          bid,
+          b.branch_id ?? null,
+          item.productId,
+          'received',
+          item.quantity,
+          'purchase',
+          purchaseId,
+          `Purchase ${purchaseReference}`
+        )
+        // The latest purchase cost becomes the product cost price.
         db.prepare('UPDATE products SET cost_price = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
-          .run(cost, item.product_id, bid)
+          .run(item.costPrice, item.productId, bid)
       }
-      audit(bid, 'purchase.create', 'purchase', purchaseId, { reference: b.purchase_reference, total })
+      audit(bid, 'purchase.create', 'purchase', purchaseId, { reference: purchaseReference, total })
       return purchaseId
     })
-    res.status(201).json({ purchaseId: tx() })
+    res.status(201).json({ purchaseId: tx.immediate() })
   } catch (e) { res.status(400).json({ error: e.message }) }
 })
-app.delete('/api/purchases/:id', requireRole(...PURCHASE_ROLES), requireActiveSubscription, (req, res) => {
+
+function cancelPurchase(req, res) {
   const bid = requireBusiness(res); if (!bid) return
-  db.prepare('DELETE FROM purchases WHERE id = ? AND business_id = ?').run(req.params.id, bid)
-  res.json({ ok: true })
-})
+  const purchaseId = Number(req.params.id)
+  if (!Number.isSafeInteger(purchaseId) || purchaseId <= 0) {
+    return res.status(400).json({ error: 'Invalid purchase ID.' })
+  }
+  const suppliedReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+  if (req.method === 'POST' && (!suppliedReason || suppliedReason.length > 500)) {
+    return res.status(400).json({ error: 'A cancellation reason of 1–500 characters is required.' })
+  }
+  const reason = suppliedReason || 'Cancelled through the purchase deletion endpoint.'
+
+  try {
+    const tx = db.transaction(() => {
+      const purchase = db.prepare(
+        'SELECT * FROM purchases WHERE id = ? AND business_id = ?'
+      ).get(purchaseId, bid)
+      if (!purchase) return { notFound: true }
+      if (purchase.status === 'cancelled') return { alreadyCancelled: true }
+      if (purchase.status !== 'received') return { invalidStatus: true }
+
+      const paidAmount = Number(purchase.amount_paid)
+      if (purchase.payment_status !== 'unpaid' || !Number.isFinite(paidAmount) || paidAmount !== 0) {
+        return { hasPayments: true }
+      }
+
+      const items = db.prepare(`
+        SELECT id, product_id, quantity, cost_price, previous_cost_price
+        FROM purchase_items
+        WHERE purchase_id = ?
+        ORDER BY id
+      `).all(purchaseId)
+      const movements = db.prepare(`
+        SELECT id, branch_id, product_id, movement_type, quantity
+        FROM inventory_movements
+        WHERE business_id = ? AND reference_type = 'purchase' AND reference_id = ?
+        ORDER BY id
+      `).all(bid, purchaseId)
+      if (items.length === 0 || movements.length === 0 ||
+        movements.some((movement) => movement.movement_type !== 'received')) {
+        return { ledgerMismatch: true }
+      }
+
+      const movementKey = (productId, branchId) => `${productId}:${branchId ?? 'null'}`
+      const expectedQuantities = new Map()
+      for (const item of items) {
+        const quantity = Number(item.quantity)
+        if (!Number.isFinite(quantity) || quantity <= 0) return { ledgerMismatch: true }
+        const key = movementKey(item.product_id, purchase.branch_id)
+        expectedQuantities.set(key, (expectedQuantities.get(key) ?? 0) + quantity)
+      }
+      const recordedQuantities = new Map()
+      for (const movement of movements) {
+        const quantity = Number(movement.quantity)
+        if (movement.branch_id !== purchase.branch_id ||
+          !Number.isFinite(quantity) || quantity <= 0) {
+          return { ledgerMismatch: true }
+        }
+        const key = movementKey(movement.product_id, movement.branch_id)
+        recordedQuantities.set(key, (recordedQuantities.get(key) ?? 0) + quantity)
+      }
+      const maxMovementQuantity = [
+        ...expectedQuantities.values(),
+        ...recordedQuantities.values(),
+      ].reduce((maximum, quantity) => Math.max(maximum, Math.abs(quantity)), 1)
+      const quantityTolerance = Number.EPSILON * maxMovementQuantity * 8
+      if (expectedQuantities.size !== recordedQuantities.size ||
+        [...expectedQuantities].some(([key, quantity]) =>
+          !recordedQuantities.has(key) ||
+          Math.abs(quantity - recordedQuantities.get(key)) > quantityTolerance)) {
+        return { ledgerMismatch: true }
+      }
+
+      const quantitiesByProduct = new Map()
+      for (const [key, quantity] of expectedQuantities) {
+        const productId = Number(key.split(':', 1)[0])
+        quantitiesByProduct.set(productId, (quantitiesByProduct.get(productId) ?? 0) + quantity)
+      }
+      for (const [productId, quantity] of quantitiesByProduct) {
+        const product = db.prepare(
+          'SELECT id, name, stock_quantity, cost_price FROM products WHERE id = ? AND business_id = ?'
+        ).get(productId, bid)
+        if (!product || Number(product.stock_quantity) < quantity) {
+          return { insufficientStock: product?.name ?? `Product ${productId}` }
+        }
+        if (purchase.branch_id) {
+          const branchStock = db.prepare(
+            'SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?'
+          ).get(purchase.branch_id, productId)
+          if (!branchStock || Number(branchStock.quantity) < quantity) {
+            return { insufficientBranchStock: product.name }
+          }
+        }
+      }
+
+      const costUpdates = new Map()
+      for (const productId of quantitiesByProduct.keys()) {
+        const currentProduct = db.prepare(
+          'SELECT cost_price FROM products WHERE id = ? AND business_id = ?'
+        ).get(productId, bid)
+        const latestPurchaseCost = db.prepare(`
+          SELECT pi.cost_price
+          FROM purchase_items pi
+          JOIN purchases p ON p.id = pi.purchase_id
+          WHERE p.business_id = ? AND pi.product_id = ?
+          ORDER BY p.id DESC, pi.id DESC
+          LIMIT 1
+        `).get(bid, productId)
+        const currentCost = Number(currentProduct?.cost_price)
+        const latestRecordedCost = Number(latestPurchaseCost?.cost_price)
+        const costTolerance = Number.EPSILON *
+          Math.max(1, Math.abs(currentCost), Math.abs(latestRecordedCost)) * 8
+        if (!latestPurchaseCost || Math.abs(currentCost - latestRecordedCost) > costTolerance) continue
+
+        const activePurchaseCost = db.prepare(`
+          SELECT pi.cost_price
+          FROM purchase_items pi
+          JOIN purchases p ON p.id = pi.purchase_id
+          WHERE p.business_id = ? AND pi.product_id = ?
+            AND p.status != 'cancelled' AND p.id != ?
+          ORDER BY p.id DESC, pi.id DESC
+          LIMIT 1
+        `).get(bid, productId, purchase.id)
+        if (activePurchaseCost) {
+          costUpdates.set(productId, Number(activePurchaseCost.cost_price))
+          continue
+        }
+
+        const hasLegacyCostHistory = db.prepare(`
+          SELECT 1
+          FROM purchase_items pi
+          JOIN purchases p ON p.id = pi.purchase_id
+          WHERE p.business_id = ? AND pi.product_id = ?
+            AND pi.previous_cost_price IS NULL
+          LIMIT 1
+        `).get(bid, productId)
+        const baselineCost = db.prepare(`
+          SELECT pi.previous_cost_price AS cost_price
+          FROM purchase_items pi
+          JOIN purchases p ON p.id = pi.purchase_id
+          WHERE p.business_id = ? AND pi.product_id = ? AND pi.previous_cost_price IS NOT NULL
+          ORDER BY p.id ASC, pi.id ASC
+          LIMIT 1
+        `).get(bid, productId)
+        if (hasLegacyCostHistory || !baselineCost ||
+          !Number.isFinite(Number(baselineCost.cost_price))) {
+          const product = db.prepare(
+            'SELECT name FROM products WHERE id = ? AND business_id = ?'
+          ).get(productId, bid)
+          return { costConflict: product?.name ?? `Product ${productId}` }
+        }
+        costUpdates.set(productId, Number(baselineCost.cost_price))
+      }
+
+      const reversalReference = `PUR-REV-${purchase.id}`
+      const reversalItems = []
+      for (const movement of movements) {
+        const notes = `${reversalReference} reverses ${purchase.purchase_reference}; reason: ${reason}`
+        recordStockMovement(
+          bid,
+          movement.branch_id,
+          movement.product_id,
+          'purchase_reversal',
+          movement.quantity,
+          'purchase_reversal',
+          purchase.id,
+          notes,
+          movement.id
+        )
+        const reversalMovementId = Number(
+          db.prepare('SELECT last_insert_rowid() AS id').get().id
+        )
+        reversalItems.push({
+          productId: movement.product_id,
+          branchId: movement.branch_id,
+          originalMovementId: movement.id,
+          reversalMovementId,
+          quantity: Number(movement.quantity),
+        })
+      }
+
+      const cancelled = db.prepare(`
+        UPDATE purchases
+        SET status = 'cancelled', updated_at = datetime('now')
+        WHERE id = ? AND business_id = ? AND status = 'received'
+      `).run(purchase.id, bid)
+      if (cancelled.changes !== 1) throw new Error('Purchase status changed while cancelling')
+
+      for (const [productId, costPrice] of costUpdates) {
+        db.prepare(`
+          UPDATE products SET cost_price = ?, updated_at = datetime('now')
+          WHERE id = ? AND business_id = ?
+        `).run(costPrice, productId, bid)
+      }
+
+      const actorUserId = req.session.user_id
+      audit(bid, 'purchase.cancel', 'purchase', purchase.id, {
+        originalReference: purchase.purchase_reference,
+        reversalReference,
+        reason,
+        actorUserId,
+        reversalItems,
+      })
+      return { purchaseId: purchase.id, reversalReference, reversalItems }
+    })
+    const result = tx.immediate()
+    if (result.notFound) return res.status(404).json({ error: 'Purchase not found.' })
+    if (result.alreadyCancelled) return res.status(409).json({ error: 'Purchase is already cancelled.' })
+    if (result.invalidStatus) return res.status(409).json({ error: 'Only received purchases can be cancelled.' })
+    if (result.hasPayments) {
+      return res.status(409).json({ error: 'Paid or partially paid purchases cannot be cancelled; reconcile supplier payments first.' })
+    }
+    if (result.ledgerMismatch) {
+      return res.status(409).json({ error: 'Purchase items do not match their recorded stock receipts; manual reconciliation is required.' })
+    }
+    if (result.insufficientStock) {
+      return res.status(409).json({ error: `Cannot reverse purchase: insufficient current stock for ${result.insufficientStock}.` })
+    }
+    if (result.insufficientBranchStock) {
+      return res.status(409).json({ error: `Cannot reverse purchase: insufficient stock at the purchase branch for ${result.insufficientBranchStock}.` })
+    }
+    if (result.costConflict) {
+      return res.status(409).json({ error: `Cannot safely restore the product cost for ${result.costConflict}; legacy cost history is incomplete.` })
+    }
+    res.json({ ok: true, ...result })
+  } catch (e) { res.status(400).json({ error: e.message }) }
+}
+
+app.post('/api/purchases/:id/cancel', requireRole(...PURCHASE_ROLES), requireActiveSubscription, cancelPurchase)
+app.delete('/api/purchases/:id', requireRole(...PURCHASE_ROLES), requireActiveSubscription, cancelPurchase)
 
 // ---------- expenses ----------
 app.get('/api/expense-categories', (req, res) => {
@@ -1819,7 +2428,12 @@ app.get('/api/reports', (req, res) => {
     .map((p) => ({ name: p.name, stock: Number(p.stock_quantity), sold: soldByProduct.get(p.id) ?? 0 }))
     .sort((a, b) => a.sold - b.sold).slice(0, 8)
   const creditTotal = db.prepare('SELECT COALESCE(SUM(outstanding_balance), 0) AS t FROM customers WHERE business_id = ?').get(bid).t
-  const supplierSpend = db.prepare('SELECT COALESCE(SUM(total_amount), 0) AS t FROM purchases WHERE business_id = ? AND created_at >= ? AND created_at <= ?').get(bid, `${from}T00:00:00`, `${to}T23:59:59`).t
+  const supplierSpend = db.prepare(`
+    SELECT COALESCE(SUM(total_amount), 0) AS t
+    FROM purchases
+    WHERE business_id = ? AND status != 'cancelled'
+      AND created_at >= ? AND created_at <= ?
+  `).get(bid, `${from}T00:00:00`, `${to}T23:59:59`).t
 
   res.json({
     pnl: { revenue, cogs, grossProfit, expenses, netProfit: grossProfit - expenses },

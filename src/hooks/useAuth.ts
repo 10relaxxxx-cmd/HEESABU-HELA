@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { api } from '@/lib/api'
 import { useAppStore } from '@/store/appStore'
-import { clearToken, getSupabaseClient, isSupabaseAuthEnabled, signOut } from '@/lib/auth'
+import { clearToken } from '@/lib/auth'
 import type { Business, Branch, BusinessMember, Subscription, Plan, Profile } from '@/lib/types'
 
 interface Bootstrap {
@@ -40,46 +40,20 @@ export function useAuth() {
         if (cancelled) return
         useAppStore.getState().setLoading(false)
         if (error instanceof Error && /Authentication required/i.test(error.message)) {
-          if (isSupabaseAuthEnabled()) {
-            void signOut().catch((signOutError) => console.error('Could not clear the expired Supabase session.', signOutError))
-          } else {
-            clearToken()
-          }
+          clearToken()
           if (!location.pathname.startsWith('/signin') && !location.pathname.startsWith('/signup')) {
             window.location.href = '/signin'
           }
         } else {
           console.error('Could not load the authenticated business context.', error)
-          if (isSupabaseAuthEnabled() && location.pathname.startsWith('/app')) {
-            window.location.href = '/signin'
-          }
         }
       }
-    }
-
-    let subscription: { unsubscribe: () => void } | null = null
-    try {
-      if (isSupabaseAuthEnabled()) {
-        subscription = getSupabaseClient().auth.onAuthStateChange((event, session) => {
-          if (event === 'SIGNED_OUT') {
-            useAppStore.getState().reset()
-            if (location.pathname.startsWith('/app')) window.location.href = '/signin'
-          } else if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
-            window.setTimeout(() => { void loadBootstrap() }, 0)
-          }
-        }).data.subscription
-      }
-    } catch (error) {
-      useAppStore.getState().setLoading(false)
-      console.error('Supabase Auth configuration is invalid.', error)
-      if (location.pathname.startsWith('/app')) window.location.href = '/signin'
     }
 
     void loadBootstrap()
 
     return () => {
       cancelled = true
-      subscription?.unsubscribe()
     }
   }, [])
 }

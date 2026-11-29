@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useAppStore, isRestricted, daysLeft } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
-import { clearToken, isSupabaseAuthEnabled, signOut } from '@/lib/auth'
+import { clearToken } from '@/lib/auth'
 import { api } from '@/lib/api'
 import type { AppNotification } from '@/lib/types'
 
@@ -261,17 +261,8 @@ export function AppLayout() {
                   onClick={async () => {
                     setLogoutError(null)
                     try {
-                      if (isSupabaseAuthEnabled()) {
-                        await signOut()
-                      } else {
-                        try {
-                          await api.post('/auth/logout')
-                        } catch (error) {
-                          console.error('Could not revoke the server session during sign out.', error)
-                        } finally {
-                          clearToken()
-                        }
-                      }
+                      await api.post('/auth/logout')
+                      clearToken()
                       useAppStore.getState().reset()
                       window.location.href = '/'
                     } catch (error) {
