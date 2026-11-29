@@ -8,9 +8,10 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "server": "node server/index.js",
-    "dev:full": "node server/index.js & vite",
-    "test": "node --test tests/"
+    "server": "node --env-file-if-exists=.env server/index.js",
+    "dev:full": "node --env-file-if-exists=.env server/index.js & vite",
+    "test": "node --test",
+    "db:pg:migrate": "node server/postgres/migrate.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.9",
@@ -20,6 +21,7 @@
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "lucide-react": "^1.81.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",

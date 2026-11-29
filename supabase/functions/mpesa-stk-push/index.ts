@@ -4,7 +4,8 @@
 // Deploy:  supabase functions deploy mpesa-stk-push
 // Secrets (supabase secrets set ...):
 //   DARAJA_CONSUMER_KEY, DARAJA_CONSUMER_SECRET,
-//   DARAJA_SHORT_CODE, DARAJA_PASSKEY, DARAJA_CALLBACK_URL
+//   DARAJA_SHORT_CODE, DARAJA_PASSKEY, DARAJA_CALLBACK_URL,
+//   DARAJA_CALLBACK_SECRET
 //
 // Security: uses the service-role key server-side only. Creates an idempotent
 // pending payment_transactions row BEFORE calling Daraja. The subscription is
@@ -20,6 +21,12 @@ const cors = {
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+}
+
+function darajaBase() {
+  return Deno.env.get('DARAJA_ENV') === 'production'
+    ? 'https://api.safaricom.co.ke'
+    : 'https://sandbox.safaricom.co.ke'
 }
 
 Deno.serve(async (req) => {
@@ -61,12 +68,33 @@ Deno.serve(async (req) => {
     const { data: sub } = await admin.from('subscriptions').select('id').eq('business_id', business_id).single()
     if (!sub) return json({ error: 'No subscription found for this business' }, 404)
 
+    const consumerKey = Deno.env.get('DARAJA_CONSUMER_KEY')
+    const consumerSecret = Deno.env.get('DARAJA_CONSUMER_SECRET')
+    const shortCode = Deno.env.get('DARAJA_SHORT_CODE')
+    const passkey = Deno.env.get('DARAJA_PASSKEY')
+    const callbackUrlSetting = Deno.env.get('DARAJA_CALLBACK_URL')
+    const callbackSecret = Deno.env.get('DARAJA_CALLBACK_SECRET')
+    if (!consumerKey || !consumerSecret || !shortCode || !passkey ||
+      !callbackUrlSetting || !callbackSecret || callbackSecret.length < 32) {
+      return json({ error: 'M-Pesa or callback verification is not configured' }, 503)
+    }
+    const callbackUrl = new URL(callbackUrlSetting)
+    if (callbackUrl.protocol !== 'https:') {
+      return json({ error: 'M-Pesa callback URL must use HTTPS' }, 503)
+    }
+    callbackUrl.searchParams.set('secret', callbackSecret)
+
     // --- Idempotency: reuse a pending payment created in the last 10 minutes ---
     const idempotencyKey = `${business_id}:${plan_id}:${phone_number}:${Math.floor(Date.now() / 600000)}`
     const { data: existing } = await admin.from('payment_transactions')
-      .select('id, mpesa_checkout_request_id').eq('idempotency_key', idempotencyKey).eq('status', 'pending').maybeSingle()
+      .select('id, mpesa_checkout_request_id').eq('idempotency_key', idempotencyKey).in('status', ['pending', 'processing']).maybeSingle()
     if (existing) {
-      return json({ success: true, payment_id: existing.id, deduplicated: true })
+      return json({
+        success: true,
+        payment_id: existing.id,
+        checkout_request_id: existing.mpesa_checkout_request_id,
+        deduplicated: true,
+      })
     }
 
     const { data: payment, error: payErr } = await admin.from('payment_transactions').insert({
@@ -82,13 +110,7 @@ Deno.serve(async (req) => {
     if (payErr) return json({ error: payErr.message }, 500)
 
     // --- Daraja STK Push ---
-    const consumerKey = Deno.env.get('DARAJA_CONSUMER_KEY')!
-    const consumerSecret = Deno.env.get('DARAJA_CONSUMER_SECRET')!
-    const shortCode = Deno.env.get('DARAJA_SHORT_CODE')!
-    const passkey = Deno.env.get('DARAJA_PASSKEY')!
-    const callbackUrl = Deno.env.get('DARAJA_CALLBACK_URL')!
-
-    const tokenRes = await fetch('https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials', {
+    const tokenRes = await fetch(`${darajaBase()}/oauth/v1/generate?grant_type=client_credentials`, {
       headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
     })
     const tokenJson = await tokenRes.json()
@@ -99,7 +121,7 @@ Deno.serve(async (req) => {
     const password = btoa(shortCode + passkey + timestamp)
     const msisdn = phone_number.replace(/^0/, '254').replace(/^\+/, '')
 
-    const stkRes = await fetch('https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest', {
+    const stkRes = await fetch(`${darajaBase()}/mpesa/stkpush/v1/processrequest`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -111,23 +133,33 @@ Deno.serve(async (req) => {
         PartyA: msisdn,
         PartyB: shortCode,
         PhoneNumber: msisdn,
-        CallBackURL: callbackUrl,
+        CallBackURL: callbackUrl.toString(),
         AccountReference: payment.id,
-        TransactionDesc: `DUKA360 ${plan.name} subscription`,
+        TransactionDesc: `HESABU HELA ${plan.name} subscription`,
       }),
     })
     const stk = await stkRes.json()
 
-    if (stk.ResponseCode !== '0') {
-      await admin.from('payment_transactions').update({ status: 'failed' }).eq('id', payment.id)
+    if (stk.ResponseCode !== '0' || typeof stk.CheckoutRequestID !== 'string' ||
+      !stk.CheckoutRequestID || typeof stk.MerchantRequestID !== 'string' || !stk.MerchantRequestID) {
+      const { error } = await admin.from('payment_transactions').update({ status: 'failed' })
+        .eq('id', payment.id).eq('status', 'pending')
+      if (error) {
+        console.error('Could not record rejected STK request', error.message)
+        return json({ error: 'Could not record M-Pesa payment failure' }, 503)
+      }
       return json({ error: stk.ResponseDescription ?? 'STK Push failed' }, 502)
     }
 
-    await admin.from('payment_transactions').update({
+    const { data: updatedPayment, error: updateError } = await admin.from('payment_transactions').update({
       mpesa_checkout_request_id: stk.CheckoutRequestID,
       mpesa_merchant_request_id: stk.MerchantRequestID,
       status: 'processing',
-    }).eq('id', payment.id)
+    }).eq('id', payment.id).eq('status', 'pending').select('id').maybeSingle()
+    if (updateError || !updatedPayment) {
+      console.error('Could not save STK identifiers', updateError?.message ?? 'Payment is no longer pending')
+      return json({ error: 'Could not save M-Pesa payment request' }, 503)
+    }
 
     return json({ success: true, payment_id: payment.id, checkout_request_id: stk.CheckoutRequestID })
   } catch (err) {

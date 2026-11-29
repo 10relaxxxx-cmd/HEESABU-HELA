@@ -8,17 +8,32 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
+import { createClient } from '@supabase/supabase-js'
 import { db, getBusiness, businessId, audit, runWithContext } from './db.js'
 import { seedIfEmpty } from './seed.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = process.env.PORT || 3001
+const AUTH_PROVIDER = process.env.AUTH_PROVIDER || 'sqlite'
+const SUPABASE_URL = process.env.SUPABASE_URL
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY
 
 app.use(cors())
 app.use(express.json())
 
-seedIfEmpty()
+if (!['sqlite', 'supabase'].includes(AUTH_PROVIDER)) {
+  throw new Error('AUTH_PROVIDER must be either "sqlite" or "supabase".')
+}
+if (AUTH_PROVIDER === 'supabase' && (!SUPABASE_URL || !SUPABASE_ANON_KEY)) {
+  throw new Error('SUPABASE_URL and SUPABASE_ANON_KEY are required when AUTH_PROVIDER=supabase.')
+}
+if (AUTH_PROVIDER === 'sqlite') seedIfEmpty()
+
+const PUBLIC_PATHS = new Set([
+  '/api/health', '/api/auth/register', '/api/auth/login', '/api/plans', '/api/stats',
+  '/api/subscription/mpesa/callback',
+])
 
 // ---------- auth ----------
 function hashPassword(password) {
@@ -48,9 +63,123 @@ function bearerToken(req) {
   return h.startsWith('Bearer ') ? h.slice(7) : null
 }
 
-// Resolve the caller's business from their session token; fall back to the
-// demo business (no token) so the app still opens on the dashboard.
-app.use((req, _res, next) => {
+async function resolveSupabaseContext(req, token) {
+  const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  })
+  const { data: authData, error: authError } = await client.auth.getUser(token)
+  if (authError || !authData.user) {
+    return { status: 401, error: 'Authentication required.' }
+  }
+
+  const { data: memberships, error: membershipError } = await client
+    .from('business_members')
+    .select('id, business_id, user_id, email, full_name, role, status')
+    .eq('user_id', authData.user.id)
+    .eq('status', 'active')
+    .order('created_at', { ascending: true })
+  if (membershipError) throw membershipError
+
+  const requestedBusinessId = req.get('X-Business-ID')
+  const membership = requestedBusinessId
+    ? memberships?.find((item) => item.business_id === requestedBusinessId)
+    : memberships?.[0]
+  if (!membership) {
+    return {
+      status: 403,
+      error: memberships?.length
+        ? 'You do not have an active membership for this business.'
+        : 'Your account has no active business membership.',
+    }
+  }
+
+  const { data: business, error: businessError } = await client
+    .from('businesses')
+    .select('*')
+    .eq('id', membership.business_id)
+    .maybeSingle()
+  if (businessError) throw businessError
+  if (!business) return { status: 403, error: 'Business access is unavailable.' }
+
+  const { data: branches, error: branchesError } = await client
+    .from('branches')
+    .select('*')
+    .eq('business_id', membership.business_id)
+    .eq('is_active', true)
+    .order('is_default', { ascending: false })
+    .order('name')
+  if (branchesError) throw branchesError
+
+  const requestedBranchId = req.get('X-Branch-ID')
+  const activeBranch = requestedBranchId
+    ? branches?.find((item) => item.id === requestedBranchId)
+    : branches?.[0]
+  if (requestedBranchId && !activeBranch) {
+    return { status: 403, error: 'You do not have access to the selected branch.' }
+  }
+
+  const { data: profile, error: profileError } = await client
+    .from('profiles')
+    .select('id, full_name, email, phone, avatar_url')
+    .eq('id', authData.user.id)
+    .maybeSingle()
+  if (profileError) throw profileError
+
+  const { data: subscription, error: subscriptionError } = await client
+    .from('subscriptions')
+    .select('*')
+    .eq('business_id', membership.business_id)
+    .maybeSingle()
+  if (subscriptionError) throw subscriptionError
+
+  let plan = null
+  if (subscription?.plan_id) {
+    const { data, error } = await client.from('plans').select('*').eq('id', subscription.plan_id).maybeSingle()
+    if (error) throw error
+    plan = data
+  }
+
+  const expiry = subscription?.status === 'trial'
+    ? subscription.trial_ends_at
+    : subscription?.current_period_end
+  const restricted = !subscription
+  || ['expired', 'cancelled', 'past_due'].includes(subscription.status)
+  || (expiry ? new Date(expiry).getTime() < Date.now() : false)
+  return {
+    client,
+    user: authData.user,
+    business,
+    branches: branches ?? [],
+    activeBranch: activeBranch ?? null,
+    membership,
+    profile,
+    subscription,
+    plan,
+    restricted,
+  }
+}
+
+// Resolve business and branch memberships from PostgreSQL when Supabase Auth is enabled.
+app.use(async (req, res, next) => {
+  if (AUTH_PROVIDER === 'supabase') {
+    if (PUBLIC_PATHS.has(req.path)) return next()
+    const token = bearerToken(req)
+    if (!token) return res.status(401).json({ error: 'Authentication required.' })
+
+    try {
+      const context = await resolveSupabaseContext(req, token)
+      if (context.error) return res.status(context.status).json({ error: context.error })
+      req.supabaseAuth = context
+      req.role = context.membership.role
+      return runWithContext({ businessId: context.business.id }, next)
+    } catch (error) {
+      console.error('Supabase authentication or membership lookup failed.', error)
+      return res.status(503).json({ error: 'Unable to verify business access right now.' })
+    }
+  }
+
+  // SQLite session context remains available until the approved cutover.
   const token = bearerToken(req)
   let bid = null
   if (token) {
@@ -80,15 +209,10 @@ function resolveRole(req) {
   return m.role
 }
 
-// Public endpoints: auth + plan catalogue + health + payment callback.
-const PUBLIC_PATHS = new Set([
-  '/api/health', '/api/auth/register', '/api/auth/login', '/api/plans', '/api/stats',
-  '/api/subscription/mpesa/callback',
-])
-
 // Stop-ship gate: in production every API call must carry a valid session.
 app.use((req, res, next) => {
   if (PUBLIC_PATHS.has(req.path)) return next()
+  if (req.supabaseAuth) return next()
   if (req.session) {
     const role = resolveRole(req)
     if (!role) return res.status(403).json({ error: 'Your account has no active membership for this business.' })
@@ -110,6 +234,7 @@ const SELL_ROLES = ['owner', 'admin', 'manager', 'cashier']
 const OPS_ROLES = ['owner', 'admin', 'manager', 'accountant']
 const PURCHASE_ROLES = ['owner', 'admin', 'manager', 'accountant', 'inventory_manager']
 const ADMIN_ROLES = ['owner', 'admin']
+const ASSIGNABLE_ROLES = ['admin', 'manager', 'cashier', 'inventory_manager', 'accountant']
 
 function requireRole(...roles) {
   return (req, res, next) => {
@@ -136,11 +261,17 @@ function subscriptionState(bid) {
     db.prepare("UPDATE subscriptions SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, sub.id)
     sub.status = status
   }
-  const restricted = status === 'expired' || status === 'cancelled'
+  const restricted = ['expired', 'cancelled', 'past_due'].includes(status)
   return { sub, restricted }
 }
 
 function requireActiveSubscription(req, res, next) {
+  if (req.supabaseAuth) {
+    if (req.supabaseAuth.restricted) {
+      return res.status(403).json({ error: 'Your subscription has expired. Renew to continue.', code: 'SUBSCRIPTION_EXPIRED' })
+    }
+    return next()
+  }
   const bid = businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
   const { restricted } = subscriptionState(bid)
@@ -179,6 +310,27 @@ function requireBusiness(res) {
   return bid
 }
 
+function assertBranchBelongsToBusiness(branchId, bid) {
+  if (branchId !== null && branchId !== undefined && branchId !== '' &&
+      !db.prepare('SELECT 1 FROM branches WHERE id = ? AND business_id = ?').get(branchId, bid)) {
+    throw new Error('Branch not found')
+  }
+}
+
+function assertCustomerBelongsToBusiness(customerId, bid) {
+  if (customerId !== null && customerId !== undefined && customerId !== '' &&
+      !db.prepare('SELECT 1 FROM customers WHERE id = ? AND business_id = ?').get(customerId, bid)) {
+    throw new Error('Customer not found')
+  }
+}
+
+function assertOptionalEntityBelongsToBusiness(table, entityId, bid, label) {
+  if (entityId !== null && entityId !== undefined && entityId !== '' &&
+      !db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND business_id = ?`).get(entityId, bid)) {
+    throw new Error(`${label} not found`)
+  }
+}
+
 function generateSKU() {
   return 'SKU-' + Math.random().toString(16).slice(2, 10).toUpperCase()
 }
@@ -190,6 +342,7 @@ function generateSKU() {
 function recordStockMovement(bid, branchId, productId, type, qty, refType, refId, notes) {
   const product = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(productId, bid)
   if (!product) throw new Error('Product not found')
+  assertBranchBelongsToBusiness(branchId, bid)
   const biz = db.prepare('SELECT allow_negative_stock FROM businesses WHERE id = ?').get(bid)
   const prev = Number(product.stock_quantity)
   const delta = Math.abs(Number(qty))
@@ -197,7 +350,8 @@ function recordStockMovement(bid, branchId, productId, type, qty, refType, refId
   if (next < 0 && !bool(biz.allow_negative_stock)) {
     throw new Error(`Insufficient stock for ${product.name}: would go negative`)
   }
-  db.prepare('UPDATE products SET stock_quantity = ?, updated_at = datetime(\'now\') WHERE id = ?').run(next, productId)
+  db.prepare('UPDATE products SET stock_quantity = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
+    .run(next, productId, bid)
   // Maintain per-branch book stock. Positive movements create the branch row;
   // negative movements only adjust rows that already exist (untracked branches
   // never go negative — transfers pre-check the source branch).
@@ -236,6 +390,9 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'hesabuhela-
 
 // ---------- auth routes ----------
 app.post('/api/auth/register', (req, res) => {
+  if (AUTH_PROVIDER === 'supabase') {
+    return res.status(410).json({ error: 'Registration is handled by Supabase Auth.' })
+  }
   const body = req.body || {}
   const businessName = String(body.businessName ?? '').trim()
   const ownerName = String(body.ownerName ?? '').trim()
@@ -286,6 +443,9 @@ app.post('/api/auth/register', (req, res) => {
 })
 
 app.post('/api/auth/login', (req, res) => {
+  if (AUTH_PROVIDER === 'supabase') {
+    return res.status(410).json({ error: 'Sign in is handled by Supabase Auth.' })
+  }
   const email = String(req.body?.email ?? '').trim().toLowerCase()
   const password = String(req.body?.password ?? '')
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' })
@@ -307,13 +467,20 @@ app.post('/api/auth/login', (req, res) => {
 })
 
 app.post('/api/auth/logout', (req, res) => {
+  if (AUTH_PROVIDER === 'supabase') {
+    return res.status(405).json({ error: 'Sign out through Supabase Auth.' })
+  }
   const token = bearerToken(req)
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token))
   res.json({ ok: true })
 })
 
 // ---------- bootstrap (session context) ----------
-app.get('/api/bootstrap', (_req, res) => {
+app.get('/api/bootstrap', (req, res) => {
+  if (req.supabaseAuth) {
+    const { business, branches, subscription, plan, membership, profile, restricted } = req.supabaseAuth
+    return res.json({ business, branches, subscription, plan, membership, profile, restricted })
+  }
   const business = normBusiness(getBusiness())
   if (!business) return res.json({ business: null, branches: [], subscription: null, plan: null, membership: null, profile: null })
   const bid = business.id
@@ -479,7 +646,9 @@ app.put('/api/categories/:id', requireRole(...CATALOG_ROLES), requireActiveSubsc
   const { name, description } = req.body
   try {
     db.prepare('UPDATE product_categories SET name = ?, description = ? WHERE id = ? AND business_id = ?').run(name, description || null, req.params.id, bid)
-    res.json(db.prepare('SELECT * FROM product_categories WHERE id = ?').get(req.params.id))
+    const category = db.prepare('SELECT * FROM product_categories WHERE id = ? AND business_id = ?').get(req.params.id, bid)
+    if (!category) return res.status(404).json({ error: 'Category not found' })
+    res.json(category)
   } catch (e) { res.status(400).json({ error: e.message }) }
 })
 app.delete('/api/categories/:id', requireRole(...CATALOG_ROLES), requireActiveSubscription, (req, res) => {
@@ -505,6 +674,8 @@ app.post('/api/products', requireRole(...CATALOG_ROLES), requireActiveSubscripti
   if (!b.name?.trim() || !b.sku?.trim()) return res.status(400).json({ error: 'Name and SKU are required' })
   if (Number(b.cost_price) < 0 || Number(b.selling_price) < 0) return res.status(400).json({ error: 'Prices cannot be negative' })
   try {
+    assertOptionalEntityBelongsToBusiness('product_categories', b.category_id, bid, 'Category')
+    assertOptionalEntityBelongsToBusiness('suppliers', b.supplier_id, bid, 'Supplier')
     const r = db.prepare(
       `INSERT INTO products (business_id, category_id, supplier_id, name, sku, barcode, description, cost_price, selling_price, stock_quantity, min_stock_level, unit, tax_rate, image_url, is_active)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -529,6 +700,8 @@ app.put('/api/products/:id', requireRole(...CATALOG_ROLES), requireActiveSubscri
   sets.push("updated_at = datetime('now')")
   vals.push(req.params.id, bid)
   try {
+    if (b.category_id !== undefined) assertOptionalEntityBelongsToBusiness('product_categories', b.category_id, bid, 'Category')
+    if (b.supplier_id !== undefined) assertOptionalEntityBelongsToBusiness('suppliers', b.supplier_id, bid, 'Supplier')
     const r = db.prepare(`UPDATE products SET ${sets.join(', ')} WHERE id = ? AND business_id = ?`).run(...vals)
     if (r.changes === 0) return res.status(404).json({ error: 'Product not found' })
     const row = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(req.params.id, bid)
@@ -565,6 +738,7 @@ app.post('/api/inventory/adjust', requireRole(...CATALOG_ROLES), requireActiveSu
     return res.status(400).json({ error: 'Product, movement type and a positive quantity are required' })
   }
   try {
+    assertBranchBelongsToBusiness(branchId, bid)
     const tx = db.transaction(() => recordStockMovement(bid, branchId ?? null, Number(productId), movementType, Number(quantity), null, null, notes || null))
     const newQty = tx()
     checkLowStock(bid, Number(productId))
@@ -587,77 +761,245 @@ app.get('/api/sales/:id', (req, res) => {
   res.json({ sale, items, payments })
 })
 
+
 app.post('/api/sales/checkout', requireRole(...SELL_ROLES), requireActiveSubscription, (req, res) => {
-  const bid = requireBusiness(res); if (!bid) return
-  const { branchId, customerId, items, payments, discountTotal, idempotencyKey } = req.body
-  if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Cart is empty' })
+  const bid = requireBusiness(res)
+  if (!bid) return
+
+  const {
+    branchId,
+    customerId,
+    items,
+    payments: submittedPayments,
+    discountTotal,
+    idempotencyKey,
+  } = req.body
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Cart is empty' })
+  }
+
+  // Validate payment data before starting the transaction.
+  const payments = submittedPayments ?? []
+
+  if (!Array.isArray(payments)) {
+    return res.status(400).json({ error: 'Payments must be an array.' })
+  }
+
+  const validatedPayments = []
+
+  for (const payment of payments) {
+    if (!payment || typeof payment !== 'object' || Array.isArray(payment)) {
+      return res.status(400).json({ error: 'Invalid payment entry.' })
+    }
+
+    const method = String(payment.method ?? '').trim()
+    const amount = Number(payment.amount)
+    const reference = payment.reference == null
+      ? null
+      : String(payment.reference).trim()
+
+    if (!method || method.length > 50) {
+      return res.status(400).json({ error: 'A valid payment method is required.' })
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Payment amounts must be positive valid numbers.' })
+    }
+
+    if (reference && reference.length > 200) {
+      return res.status(400).json({ error: 'Payment reference is too long.' })
+    }
+
+    validatedPayments.push({ method, amount, reference })
+  }
 
   // Idempotency: a retried submission returns the original sale.
   if (idempotencyKey) {
-    const existing = db.prepare('SELECT id FROM sales WHERE idempotency_key = ?').get(idempotencyKey)
-    if (existing) return res.json({ saleId: existing.id, deduplicated: true })
+    const existing = db.prepare(
+      'SELECT id FROM sales WHERE business_id = ? AND idempotency_key = ?'
+    ).get(bid, idempotencyKey)
+
+    if (existing) {
+      return res.json({ saleId: existing.id, deduplicated: true })
+    }
   }
 
   try {
     const tx = db.transaction(() => {
+      assertBranchBelongsToBusiness(branchId, bid)
+      assertCustomerBelongsToBusiness(customerId, bid)
+
       // Recompute everything from authoritative product data.
-      let subtotal = 0, taxTotal = 0
+      let subtotal = 0
+      let taxTotal = 0
       const lines = []
+
       for (const item of items) {
-        const p = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(item.product_id, bid)
+        const p = db.prepare(
+          'SELECT * FROM products WHERE id = ? AND business_id = ?'
+        ).get(item.product_id, bid)
+
         if (!p) throw new Error('Product not found')
+
         const qty = Number(item.quantity)
-        if (!(qty > 0)) throw new Error('Invalid quantity')
-        if (Number(p.stock_quantity) < qty) {
-          const biz = db.prepare('SELECT allow_negative_stock FROM businesses WHERE id = ?').get(bid)
-          if (!bool(biz.allow_negative_stock)) throw new Error(`Insufficient stock for ${p.name}`)
+
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new Error('Invalid quantity')
         }
+
+        if (Number(p.stock_quantity) < qty) {
+          const biz = db.prepare(
+            'SELECT allow_negative_stock FROM businesses WHERE id = ?'
+          ).get(bid)
+
+          if (!bool(biz.allow_negative_stock)) {
+            throw new Error(`Insufficient stock for ${p.name}`)
+          }
+        }
+
         const line = qty * Number(p.selling_price)
         const tax = line * (Number(p.tax_rate) / 100)
+
         subtotal += line
         taxTotal += tax
-        lines.push({ p, qty, line, tax, discount: Number(item.discount_amount) || 0 })
+
+        lines.push({
+          p,
+          qty,
+          line,
+          tax,
+          discount: Number(item.discount_amount) || 0,
+        })
       }
-      const discount = Math.min(Math.max(0, Number(discountTotal) || 0), subtotal) // clamp: never exceed subtotal
+
+      const requestedDiscount = Number(discountTotal ?? 0)
+
+      if (!Number.isFinite(requestedDiscount) || requestedDiscount < 0) {
+        throw new Error('Invalid sale discount')
+      }
+
+      const discount = Math.min(requestedDiscount, subtotal)
       const total = Math.max(0, subtotal - discount + taxTotal)
-      const paid = (payments ?? []).reduce((s, p) => s + Number(p.amount), 0)
 
-      const isCredit = (payments ?? []).length === 0
-      if (!isCredit && paid < total) throw new Error('Payment does not cover the total')
+      const paid = validatedPayments.reduce(
+        (sum, payment) => sum + payment.amount,
+        0
+      )
 
-      const count = db.prepare('SELECT COUNT(*) AS c FROM sales WHERE business_id = ?').get(bid).c
+      if (!Number.isFinite(paid)) {
+        throw new Error('Invalid total payment amount')
+      }
+
+      if (paid > total + 0.000001) {
+        throw new Error('Payment exceeds the sale total')
+      }
+
+      const count = db.prepare(
+        'SELECT COUNT(*) AS c FROM sales WHERE business_id = ?'
+      ).get(bid).c
+
       const receipt = `RCP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(count + 1).padStart(5, '0')}`
+
       const status = paid >= total ? 'paid' : paid > 0 ? 'partial' : 'unpaid'
 
       const sale = db.prepare(
-        `INSERT INTO sales (business_id, branch_id, customer_id, receipt_number, subtotal, discount_amount, tax_amount, total, amount_paid, outstanding_balance, payment_status, idempotency_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(bid, branchId ?? null, customerId ?? null, receipt, subtotal, discount, taxTotal, total, paid, total - paid, status, idempotencyKey ?? null)
+        `INSERT INTO sales (
+          business_id, branch_id, customer_id, receipt_number,
+          subtotal, discount_amount, tax_amount, total,
+          amount_paid, outstanding_balance, payment_status, idempotency_key
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        bid,
+        branchId ?? null,
+        customerId ?? null,
+        receipt,
+        subtotal,
+        discount,
+        taxTotal,
+        total,
+        paid,
+        Math.max(0, total - paid),
+        status,
+        idempotencyKey ?? null
+      )
+
       const saleId = Number(sale.lastInsertRowid)
 
       for (const l of lines) {
         db.prepare(
-          `INSERT INTO sale_items (sale_id, product_id, product_name, quantity, unit_price, cost_price, discount_amount, tax_amount, line_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(saleId, l.p.id, l.p.name, l.qty, l.p.selling_price, l.p.cost_price, l.discount, l.tax, l.line - l.discount)
-        recordStockMovement(bid, branchId ?? null, l.p.id, 'sold', l.qty, 'sale', saleId, null)
+          `INSERT INTO sale_items (
+            sale_id, product_id, product_name, quantity,
+            unit_price, cost_price, discount_amount, tax_amount, line_total
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          saleId,
+          l.p.id,
+          l.p.name,
+          l.qty,
+          l.p.selling_price,
+          l.p.cost_price,
+          l.discount,
+          l.tax,
+          l.line - l.discount
+        )
+
+        recordStockMovement(
+          bid,
+          branchId ?? null,
+          l.p.id,
+          'sold',
+          l.qty,
+          'sale',
+          saleId,
+          null
+        )
       }
-      for (const p of payments ?? []) {
-        db.prepare('INSERT INTO sale_payments (sale_id, method, amount, reference) VALUES (?, ?, ?, ?)')
-          .run(saleId, p.method, Number(p.amount), p.reference ?? null)
+
+      for (const payment of validatedPayments) {
+        db.prepare(
+          `INSERT INTO sale_payments (sale_id, method, amount, reference)
+           VALUES (?, ?, ?, ?)`
+        ).run(
+          saleId,
+          payment.method,
+          payment.amount,
+          payment.reference
+        )
       }
+
       if (customerId) {
         db.prepare(
-          `UPDATE customers SET outstanding_balance = outstanding_balance + ?, total_purchases = total_purchases + ?, last_purchase_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`
-        ).run(total - paid, total, customerId)
+          `UPDATE customers
+           SET outstanding_balance = outstanding_balance + ?,
+               total_purchases = total_purchases + ?,
+               last_purchase_at = datetime('now'),
+               updated_at = datetime('now')
+           WHERE id = ? AND business_id = ?`
+        ).run(
+          Math.max(0, total - paid),
+          total,
+          customerId,
+          bid
+        )
       }
+
       audit(bid, 'sale.create', 'sale', saleId, { receipt, total })
+
       return saleId
     })
+
     const saleId = tx()
+
     res.status(201).json({ saleId })
-  } catch (e) { res.status(400).json({ error: e.message }) }
+
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
 })
+
 
 // ---------- customers ----------
 app.get('/api/customers', (req, res) => {
@@ -671,15 +1013,16 @@ app.post('/api/customers', requireRole(...SELL_ROLES), requireActiveSubscription
   const r = db.prepare(
     `INSERT INTO customers (business_id, name, phone, email, location, notes, credit_limit) VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(bid, b.name.trim(), b.phone || null, b.email || null, b.location || null, b.notes || null, Number(b.credit_limit) || 0)
-  res.status(201).json(db.prepare('SELECT * FROM customers WHERE id = ?').get(Number(r.lastInsertRowid)))
+  res.status(201).json(db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(Number(r.lastInsertRowid), bid))
 })
 app.put('/api/customers/:id', requireRole(...SELL_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
-  db.prepare(
+  const updated = db.prepare(
     `UPDATE customers SET name = ?, phone = ?, email = ?, location = ?, notes = ?, credit_limit = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?`
   ).run(b.name, b.phone || null, b.email || null, b.location || null, b.notes || null, Number(b.credit_limit) || 0, req.params.id, bid)
-  res.json(db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id))
+  if (!updated.changes) return res.status(404).json({ error: 'Customer not found' })
+  res.json(db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(req.params.id, bid))
 })
 app.delete('/api/customers/:id', requireRole(...SELL_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
@@ -698,7 +1041,8 @@ app.post('/api/customers/:id/repay', requireRole(...SELL_ROLES), requireActiveSu
       if (amt > Number(c.outstanding_balance)) throw new Error('Payment exceeds outstanding balance')
       db.prepare('INSERT INTO customer_payments (business_id, customer_id, amount, method, reference) VALUES (?, ?, ?, ?, ?)')
         .run(bid, req.params.id, amt, method || 'cash', reference || null)
-      db.prepare('UPDATE customers SET outstanding_balance = outstanding_balance - ?, updated_at = datetime(\'now\') WHERE id = ?').run(amt, req.params.id)
+      db.prepare('UPDATE customers SET outstanding_balance = outstanding_balance - ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
+        .run(amt, req.params.id, bid)
       audit(bid, 'customer.repay', 'customer', Number(req.params.id), { amount: amt })
     })
     tx()
@@ -718,15 +1062,16 @@ app.post('/api/suppliers', requireRole(...OPS_ROLES), requireActiveSubscription,
   const r = db.prepare(
     `INSERT INTO suppliers (business_id, business_name, contact_person, phone, email, location, payment_terms, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(bid, b.business_name.trim(), b.contact_person || null, b.phone || null, b.email || null, b.location || null, b.payment_terms || null, b.notes || null)
-  res.status(201).json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(Number(r.lastInsertRowid)))
+  res.status(201).json(db.prepare('SELECT * FROM suppliers WHERE id = ? AND business_id = ?').get(Number(r.lastInsertRowid), bid))
 })
 app.put('/api/suppliers/:id', requireRole(...OPS_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
-  db.prepare(
+  const updated = db.prepare(
     `UPDATE suppliers SET business_name = ?, contact_person = ?, phone = ?, email = ?, location = ?, payment_terms = ?, notes = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?`
   ).run(b.business_name, b.contact_person || null, b.phone || null, b.email || null, b.location || null, b.payment_terms || null, b.notes || null, req.params.id, bid)
-  res.json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id))
+  if (!updated.changes) return res.status(404).json({ error: 'Supplier not found' })
+  res.json(db.prepare('SELECT * FROM suppliers WHERE id = ? AND business_id = ?').get(req.params.id, bid))
 })
 app.delete('/api/suppliers/:id', requireRole(...OPS_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
@@ -755,6 +1100,8 @@ app.post('/api/purchases', requireRole(...PURCHASE_ROLES), requireActiveSubscrip
   if (!Array.isArray(b.items) || b.items.length === 0) return res.status(400).json({ error: 'Add at least one item' })
   try {
     const tx = db.transaction(() => {
+      assertBranchBelongsToBusiness(b.branch_id, bid)
+      assertOptionalEntityBelongsToBusiness('suppliers', b.supplier_id, bid, 'Supplier')
       const total = b.items.reduce((s, i) => s + Number(i.quantity) * Number(i.cost_price), 0)
       const purchase = db.prepare(
         `INSERT INTO purchases (business_id, branch_id, supplier_id, purchase_reference, invoice_reference, status, payment_status, total_amount, received_date)
@@ -768,7 +1115,8 @@ app.post('/api/purchases', requireRole(...PURCHASE_ROLES), requireActiveSubscrip
           .run(purchaseId, item.product_id, qty, cost, qty * cost)
         recordStockMovement(bid, b.branch_id ?? null, Number(item.product_id), 'received', qty, 'purchase', purchaseId, `Purchase ${b.purchase_reference}`)
         // Latest purchase cost becomes the product cost price.
-        db.prepare('UPDATE products SET cost_price = ?, updated_at = datetime(\'now\') WHERE id = ?').run(cost, item.product_id)
+        db.prepare('UPDATE products SET cost_price = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
+          .run(cost, item.product_id, bid)
       }
       audit(bid, 'purchase.create', 'purchase', purchaseId, { reference: b.purchase_reference, total })
       return purchaseId
@@ -804,24 +1152,32 @@ app.post('/api/expenses', requireRole(...OPS_ROLES), requireActiveSubscription, 
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
   if (!b.description?.trim() || !(Number(b.amount) > 0)) return res.status(400).json({ error: 'Description and a positive amount are required' })
+  try { assertBranchBelongsToBusiness(b.branch_id, bid) } catch (e) { return res.status(400).json({ error: e.message }) }
   let categoryId = b.category_id || null
   if (typeof categoryId === 'string' && categoryId.startsWith('new:')) {
     const name = categoryId.slice(4)
     const r = db.prepare('INSERT OR IGNORE INTO expense_categories (business_id, name) VALUES (?, ?)').run(bid, name)
     categoryId = Number(r.lastInsertRowid) || db.prepare('SELECT id FROM expense_categories WHERE business_id = ? AND name = ?').get(bid, name).id
   }
+  try { assertOptionalEntityBelongsToBusiness('expense_categories', categoryId, bid, 'Expense category') } catch (e) {
+    return res.status(400).json({ error: e.message })
+  }
   const r = db.prepare(
     `INSERT INTO expenses (business_id, branch_id, category_id, description, amount, payment_method, expense_date) VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(bid, b.branch_id ?? null, categoryId, b.description.trim(), Number(b.amount), b.payment_method || 'cash', b.expense_date || new Date().toISOString().slice(0, 10))
-  res.status(201).json(db.prepare('SELECT * FROM expenses WHERE id = ?').get(Number(r.lastInsertRowid)))
+  res.status(201).json(db.prepare('SELECT * FROM expenses WHERE id = ? AND business_id = ?').get(Number(r.lastInsertRowid), bid))
 })
 app.put('/api/expenses/:id', requireRole(...OPS_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
-  db.prepare(
+  try { assertOptionalEntityBelongsToBusiness('expense_categories', b.category_id, bid, 'Expense category') } catch (e) {
+    return res.status(400).json({ error: e.message })
+  }
+  const updated = db.prepare(
     `UPDATE expenses SET description = ?, category_id = ?, amount = ?, payment_method = ?, expense_date = ? WHERE id = ? AND business_id = ?`
   ).run(b.description, b.category_id || null, Number(b.amount), b.payment_method || 'cash', b.expense_date, req.params.id, bid)
-  res.json(db.prepare('SELECT * FROM expenses WHERE id = ?').get(req.params.id))
+  if (!updated.changes) return res.status(404).json({ error: 'Expense not found' })
+  res.json(db.prepare('SELECT * FROM expenses WHERE id = ? AND business_id = ?').get(req.params.id, bid))
 })
 app.delete('/api/expenses/:id', requireRole(...OPS_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
@@ -838,20 +1194,23 @@ app.post('/api/employees', requireRole(...ADMIN_ROLES), requireActiveSubscriptio
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
   if (!b.email?.trim()) return res.status(400).json({ error: 'Email is required' })
+  const role = b.role || 'cashier'
+  if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid employee role' })
   try {
     const r = db.prepare('INSERT INTO business_members (business_id, email, full_name, role, status) VALUES (?, ?, ?, ?, ?)')
-      .run(bid, b.email.trim(), b.full_name || null, b.role || 'cashier', 'invited')
-    res.status(201).json(db.prepare('SELECT * FROM business_members WHERE id = ?').get(Number(r.lastInsertRowid)))
+      .run(bid, b.email.trim(), b.full_name || null, role, 'invited')
+    res.status(201).json(db.prepare('SELECT * FROM business_members WHERE id = ? AND business_id = ?').get(Number(r.lastInsertRowid), bid))
   } catch (e) { res.status(400).json({ error: e.message }) }
 })
 app.put('/api/employees/:id', requireRole(...ADMIN_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const { role } = req.body
+  if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid employee role' })
   const m = db.prepare('SELECT * FROM business_members WHERE id = ? AND business_id = ?').get(req.params.id, bid)
   if (!m) return res.status(404).json({ error: 'Employee not found' })
   if (m.role === 'owner') return res.status(400).json({ error: 'The owner role cannot be changed' })
-  db.prepare('UPDATE business_members SET role = ? WHERE id = ?').run(role, req.params.id)
-  res.json(db.prepare('SELECT * FROM business_members WHERE id = ?').get(req.params.id))
+  db.prepare('UPDATE business_members SET role = ? WHERE id = ? AND business_id = ?').run(role, req.params.id, bid)
+  res.json(db.prepare('SELECT * FROM business_members WHERE id = ? AND business_id = ?').get(req.params.id, bid))
 })
 app.post('/api/employees/:id/toggle-status', requireRole(...ADMIN_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
@@ -859,7 +1218,7 @@ app.post('/api/employees/:id/toggle-status', requireRole(...ADMIN_ROLES), requir
   if (!m) return res.status(404).json({ error: 'Employee not found' })
   if (m.role === 'owner') return res.status(400).json({ error: 'The owner cannot be suspended' })
   const next = m.status === 'active' ? 'suspended' : 'active' // invited members activate on first toggle
-  db.prepare('UPDATE business_members SET status = ? WHERE id = ?').run(next, req.params.id)
+  db.prepare('UPDATE business_members SET status = ? WHERE id = ? AND business_id = ?').run(next, req.params.id, bid)
   res.json({ ok: true, status: next })
 })
 
@@ -875,21 +1234,22 @@ app.post('/api/branches', requireRole(...ADMIN_ROLES), requireActiveSubscription
   const count = db.prepare('SELECT COUNT(*) AS c FROM branches WHERE business_id = ?').get(bid).c
   const r = db.prepare('INSERT INTO branches (business_id, name, location, phone, is_default) VALUES (?, ?, ?, ?, ?)')
     .run(bid, b.name.trim(), b.location || null, b.phone || null, count === 0 ? 1 : 0)
-  res.status(201).json(normBranch(db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(r.lastInsertRowid))))
+  res.status(201).json(normBranch(db.prepare('SELECT * FROM branches WHERE id = ? AND business_id = ?').get(Number(r.lastInsertRowid), bid)))
 })
 app.put('/api/branches/:id', requireRole(...ADMIN_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const b = req.body
-  db.prepare('UPDATE branches SET name = ?, location = ?, phone = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
+  const updated = db.prepare('UPDATE branches SET name = ?, location = ?, phone = ?, updated_at = datetime(\'now\') WHERE id = ? AND business_id = ?')
     .run(b.name, b.location || null, b.phone || null, req.params.id, bid)
-  res.json(normBranch(db.prepare('SELECT * FROM branches WHERE id = ?').get(req.params.id)))
+  if (!updated.changes) return res.status(404).json({ error: 'Branch not found' })
+  res.json(normBranch(db.prepare('SELECT * FROM branches WHERE id = ? AND business_id = ?').get(req.params.id, bid)))
 })
 app.post('/api/branches/:id/toggle', requireRole(...ADMIN_ROLES), requireActiveSubscription, (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const b = db.prepare('SELECT * FROM branches WHERE id = ? AND business_id = ?').get(req.params.id, bid)
   if (!b) return res.status(404).json({ error: 'Branch not found' })
   if (bool(b.is_default)) return res.status(400).json({ error: 'The default branch cannot be deactivated' })
-  db.prepare('UPDATE branches SET is_active = ? WHERE id = ?').run(bool(b.is_active) ? 0 : 1, req.params.id)
+  db.prepare('UPDATE branches SET is_active = ? WHERE id = ? AND business_id = ?').run(bool(b.is_active) ? 0 : 1, req.params.id, bid)
   res.json({ ok: true })
 })
 
@@ -915,84 +1275,210 @@ app.get('/api/subscription', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
   const subscription = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid) ?? null
   const plan = subscription ? db.prepare('SELECT * FROM plans WHERE id = ?').get(subscription.plan_id) ?? null : null
-  const payments = db.prepare('SELECT * FROM payment_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 20').all(bid)
+  const payments = db.prepare(`
+    SELECT id, business_id, subscription_id, plan_id, amount_kes, method, status,
+      mpesa_checkout_request_id, mpesa_receipt_number, phone_number, idempotency_key,
+      created_at, updated_at
+    FROM payment_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 20
+  `).all(bid)
   res.json({ subscription, plan, payments })
 })
 
 // ---------- M-Pesa (Daraja) ----------
 // Activation has ONE code path (completePayment) used by the verified callback
 // and the development-only simulator. Production activates ONLY via callback.
-function darajaConfigured() {
-  return Boolean(
-    process.env.DARAJA_CONSUMER_KEY && process.env.DARAJA_CONSUMER_SECRET &&
-    process.env.DARAJA_SHORTCODE && process.env.DARAJA_PASSKEY && process.env.DARAJA_CALLBACK_URL
-  )
+function getDarajaSettings() {
+  const environment = process.env.DARAJA_ENV
+  if (environment && !['sandbox', 'production'].includes(environment)) {
+    return { config: null, error: 'DARAJA_ENV must be either "sandbox" or "production".' }
+  }
+  if (environment === 'production') {
+    return { config: null, error: 'Live Daraja payments are disabled in this phase.' }
+  }
+
+  const credentialNames = [
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+  ]
+  const hasCredentials = credentialNames.some((name) => Boolean(process.env[name]?.trim()))
+  if (!hasCredentials) return { config: null, error: null }
+  if (!environment) return { config: null, error: 'DARAJA_ENV is required when Daraja credentials are configured.' }
+
+  const missing = [...credentialNames, 'DARAJA_CALLBACK_SECRET']
+    .filter((name) => !process.env[name]?.trim())
+  if (missing.length) {
+    return { config: null, error: `Missing required Daraja configuration: ${missing.join(', ')}.` }
+  }
+  if (process.env.DARAJA_CALLBACK_SECRET.length < 32) {
+    return { config: null, error: 'DARAJA_CALLBACK_SECRET must be at least 32 characters.' }
+  }
+  if (environment === 'sandbox' && process.env.DARAJA_SHORTCODE !== '174379') {
+    return { config: null, error: 'Sandbox Daraja configuration must use shortcode 174379.' }
+  }
+
+  let callbackUrl
+  try {
+    callbackUrl = new URL(process.env.DARAJA_CALLBACK_URL)
+  } catch {
+    return { config: null, error: 'DARAJA_CALLBACK_URL must be a valid HTTPS URL.' }
+  }
+  if (callbackUrl.protocol !== 'https:') {
+    return { config: null, error: 'DARAJA_CALLBACK_URL must use HTTPS.' }
+  }
+  callbackUrl.searchParams.set('secret', process.env.DARAJA_CALLBACK_SECRET)
+
+  return {
+    config: {
+      environment,
+      baseUrl: environment === 'production'
+        ? 'https://api.safaricom.co.ke'
+        : 'https://sandbox.safaricom.co.ke',
+      consumerKey: process.env.DARAJA_CONSUMER_KEY,
+      consumerSecret: process.env.DARAJA_CONSUMER_SECRET,
+      shortcode: process.env.DARAJA_SHORTCODE,
+      passkey: process.env.DARAJA_PASSKEY,
+      callbackUrl: callbackUrl.toString(),
+    },
+    error: null,
+  }
 }
-function darajaBase() {
-  return process.env.DARAJA_ENV === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke'
+
+function matchesCallbackSecret(expected, provided) {
+  if (typeof expected !== 'string' || typeof provided !== 'string') return false
+  const expectedBuffer = Buffer.from(expected)
+  const providedBuffer = Buffer.from(provided)
+  return expectedBuffer.length === providedBuffer.length &&
+    crypto.timingSafeEqual(expectedBuffer, providedBuffer)
 }
 
 // Idempotent activation: a completed payment never activates twice, so a
 // replayed callback cannot extend the subscription period again.
-function completePayment(checkoutRequestId, receipt) {
-  const payment = db.prepare('SELECT * FROM payment_transactions WHERE mpesa_checkout_request_id = ?').get(checkoutRequestId)
-  if (!payment) return { ok: false, error: 'Unknown checkout request' }
-  if (payment.status === 'completed') return { ok: true, deduplicated: true }
-  if (payment.status === 'failed') return { ok: false, error: 'Payment already marked failed' }
-
-  const now = new Date()
-  const end = new Date(now)
-  end.setMonth(end.getMonth() + 1)
-  const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(payment.plan_id)
-
+function completePayment(checkoutRequestId, receipt, amount, rawCallback = null) {
   const tx = db.transaction(() => {
-    const fresh = db.prepare('SELECT status FROM payment_transactions WHERE id = ?').get(payment.id)
-    if (fresh.status === 'completed') return { deduplicated: true }
-    db.prepare("UPDATE payment_transactions SET status = 'completed', mpesa_receipt_number = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(receipt, payment.id)
-    db.prepare("UPDATE subscriptions SET plan_id = ?, status = 'active', current_period_start = ?, current_period_end = ?, updated_at = datetime('now') WHERE business_id = ?")
-      .run(payment.plan_id, now.toISOString(), end.toISOString(), payment.business_id)
+    const payment = db.prepare('SELECT * FROM payment_transactions WHERE mpesa_checkout_request_id = ?').get(checkoutRequestId)
+    if (!payment) return { ok: false, error: 'Unknown checkout request' }
+    if (payment.status === 'completed') return { ok: true, deduplicated: true }
+    if (payment.status === 'failed') return { ok: false, error: 'Payment already marked failed' }
+    if (!['pending', 'processing'].includes(payment.status)) {
+      return { ok: false, error: 'Payment is not awaiting confirmation' }
+    }
+    if (!Number.isSafeInteger(amount) || amount !== Number(payment.amount_kes)) {
+      db.prepare("UPDATE payment_transactions SET status = 'failed', raw_callback = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('pending', 'processing')")
+        .run(rawCallback ? JSON.stringify(rawCallback) : null, payment.id)
+      audit(payment.business_id, 'subscription.callback_amount_mismatch', 'payment_transactions', payment.id, {
+        expected: payment.amount_kes,
+        received: amount,
+      })
+      return { ok: false, error: 'Payment amount mismatch' }
+    }
+    if (typeof receipt !== 'string' || !receipt.trim()) {
+      return { ok: false, error: 'Missing M-Pesa receipt number' }
+    }
+    const duplicateReceipt = db.prepare(
+      'SELECT id FROM payment_transactions WHERE mpesa_receipt_number = ? AND id != ?'
+    ).get(receipt.trim(), payment.id)
+    if (duplicateReceipt) return { ok: false, error: 'M-Pesa receipt has already been used' }
+    if (!payment.business_id || !payment.subscription_id || !payment.plan_id) {
+      return { ok: false, error: 'Payment business, subscription, or plan is invalid' }
+    }
+
+    const subscription = db.prepare('SELECT id FROM subscriptions WHERE id = ? AND business_id = ?')
+      .get(payment.subscription_id, payment.business_id)
+    if (!subscription) return { ok: false, error: 'Subscription not found for payment' }
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(payment.plan_id)
+    if (!plan) return { ok: false, error: 'Plan not found for payment' }
+
+    const now = new Date()
+    const end = new Date(now)
+    end.setMonth(end.getMonth() + 1)
+    const updatedPayment = db.prepare(
+      "UPDATE payment_transactions SET status = 'completed', mpesa_receipt_number = ?, raw_callback = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('pending', 'processing')"
+    ).run(receipt.trim(), rawCallback ? JSON.stringify(rawCallback) : null, payment.id)
+    if (updatedPayment.changes !== 1) {
+      const current = db.prepare('SELECT status FROM payment_transactions WHERE id = ?').get(payment.id)
+      if (current?.status === 'completed') return { ok: true, deduplicated: true }
+      return { ok: false, error: 'Payment state changed before completion' }
+    }
+
+    const updatedSubscription = db.prepare(
+      "UPDATE subscriptions SET plan_id = ?, status = 'active', current_period_start = ?, current_period_end = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?"
+    ).run(payment.plan_id, now.toISOString(), end.toISOString(), payment.subscription_id, payment.business_id)
+    if (updatedSubscription.changes !== 1) throw new Error('Subscription update failed during payment completion')
+
     notify(payment.business_id, 'payment_confirmation', 'Subscription payment confirmed',
-      `M-Pesa receipt ${receipt} — your ${plan?.name ?? 'plan'} plan is active until ${end.toLocaleDateString('en-KE')}.`)
-    audit(payment.business_id, 'subscription.pay', 'subscription', payment.subscription_id, { plan: plan?.name, receipt })
-    return {}
+      `M-Pesa receipt ${receipt.trim()} — your ${plan.name} plan is active until ${end.toLocaleDateString('en-KE')}.`)
+    audit(payment.business_id, 'subscription.pay', 'subscription', payment.subscription_id, { plan: plan.name, receipt: receipt.trim() })
+    return { ok: true }
   })
-  const result = tx()
-  return { ok: true, ...result }
+  return tx.immediate()
 }
 
-async function darajaStkPush({ phone, amount, accountReference, description }) {
-  const auth = Buffer.from(`${process.env.DARAJA_CONSUMER_KEY}:${process.env.DARAJA_CONSUMER_SECRET}`).toString('base64')
-  const tokRes = await fetch(`${darajaBase()}/oauth/v1/generate?grant_type=client_credentials`, {
+async function darajaAccessToken(config) {
+  const auth = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64')
+  const tokenRes = await fetch(`${config.baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
     headers: { Authorization: `Basic ${auth}` },
   })
-  if (!tokRes.ok) throw new Error(`Daraja OAuth failed (${tokRes.status})`)
-  const { access_token } = await tokRes.json()
-  const shortcode = process.env.DARAJA_SHORTCODE
+  if (!tokenRes.ok) throw new Error(`Daraja OAuth failed (${tokenRes.status})`)
+  const token = await tokenRes.json()
+  if (typeof token.access_token !== 'string' || !token.access_token) {
+    throw new Error('Daraja authentication failed')
+  }
+  return token.access_token
+}
+
+async function darajaStkPush({ config, phone, amount, accountReference, description }) {
+  const accessToken = await darajaAccessToken(config)
   const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, '').slice(0, 14)
-  const password = Buffer.from(`${shortcode}${process.env.DARAJA_PASSKEY}${timestamp}`).toString('base64')
-  const res = await fetch(`${darajaBase()}/mpesa/stkpush/v1/processrequest`, {
+  const password = Buffer.from(`${config.shortcode}${config.passkey}${timestamp}`).toString('base64')
+  const response = await fetch(`${config.baseUrl}/mpesa/stkpush/v1/processrequest`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access_token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({
-      BusinessShortCode: shortcode,
+      BusinessShortCode: config.shortcode,
       Password: password,
       Timestamp: timestamp,
       TransactionType: 'CustomerPayBillOnline',
       Amount: Math.max(1, Math.round(amount)),
       PartyA: phone,
-      PartyB: shortcode,
+      PartyB: config.shortcode,
       PhoneNumber: phone,
-      CallBackURL: process.env.DARAJA_CALLBACK_URL,
+      CallBackURL: config.callbackUrl,
       AccountReference: accountReference,
       TransactionDesc: description,
     }),
   })
-  const data = await res.json()
-  if (data.ResponseCode !== '00') {
-    throw new Error(data.ResponseDescription || data.errorMessage || 'STK push rejected')
+  if (!response.ok) throw new Error(`Daraja STK Push failed (${response.status})`)
+  const result = await response.json()
+  if (String(result.ResponseCode) !== '0') {
+    throw new Error('Daraja rejected the STK Push request')
   }
-  return data
+  return result
+}
+
+async function queryDarajaPayment(checkoutRequestId, config) {
+  const accessToken = await darajaAccessToken(config)
+  const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, '').slice(0, 14)
+  const password = Buffer.from(`${config.shortcode}${config.passkey}${timestamp}`).toString('base64')
+  const queryRes = await fetch(`${config.baseUrl}/mpesa/stkpushquery/v1/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      BusinessShortCode: config.shortcode,
+      Password: password,
+      Timestamp: timestamp,
+      CheckoutRequestID: checkoutRequestId,
+    }),
+  })
+  if (!queryRes.ok) throw new Error(`Daraja STK query failed (${queryRes.status})`)
+  const result = await queryRes.json()
+  const validResultCode = typeof result.ResultCode === 'number' ||
+    (typeof result.ResultCode === 'string' && /^-?\d+$/.test(result.ResultCode.trim()))
+  const resultCode = Number(result.ResultCode)
+  if (String(result.ResponseCode) !== '0' || !validResultCode || !Number.isSafeInteger(resultCode)) return null
+  return resultCode
 }
 
 app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) => {
@@ -1002,7 +1488,7 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
   if (!/^(\+?254|0)7\d{8}$/.test(phone)) {
     return res.status(400).json({ error: 'Enter a valid Kenyan M-Pesa number, e.g. 0712345678' })
   }
-  const normalizedPhone = phone.startsWith('+') ? phone : phone.startsWith('254') ? phone : '254' + phone.slice(1)
+  const normalizedPhone = (phone.startsWith('0') ? '254' + phone.slice(1) : phone).replace(/^\+/, '')
   const plan = db.prepare('SELECT * FROM plans WHERE id = ? AND is_active = 1').get(planId)
   if (!plan) return res.status(404).json({ error: 'Plan not found' })
   const sub = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid)
@@ -1016,22 +1502,38 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
   // Previous attempt for this window settled — allow a fresh attempt with a new key.
   if (existing) idempotencyKey = `${idempotencyKey}:${Date.now()}`
 
+  const { config: darajaConfig, error: configError } = getDarajaSettings()
+  if (configError) return res.status(503).json({ error: configError })
+
   // 1) Real Daraja STK Push when credentials are configured.
-  if (darajaConfigured()) {
+  if (darajaConfig) {
+    const r = db.prepare(
+      `INSERT INTO payment_transactions (business_id, subscription_id, plan_id, amount_kes, method, status, phone_number, idempotency_key)
+       VALUES (?, ?, ?, ?, 'mpesa', 'pending', ?, ?)`
+    ).run(bid, sub.id, plan.id, plan.monthly_price_kes, phone, idempotencyKey)
+    const paymentId = Number(r.lastInsertRowid)
     try {
       const stk = await darajaStkPush({
+        config: darajaConfig,
         phone: normalizedPhone,
         amount: plan.monthly_price_kes,
         accountReference: 'HESABUHELA',
         description: `${plan.name} plan subscription`,
       })
-      const r = db.prepare(
-        `INSERT INTO payment_transactions (business_id, subscription_id, plan_id, amount_kes, method, status, mpesa_checkout_request_id, phone_number, idempotency_key)
-         VALUES (?, ?, ?, ?, 'mpesa', 'processing', ?, ?, ?)`
-      ).run(bid, sub.id, plan.id, plan.monthly_price_kes, stk.CheckoutRequestID, phone, idempotencyKey)
-      return res.status(202).json({ paymentId: Number(r.lastInsertRowid), checkoutRequestId: stk.CheckoutRequestID, simulated: false })
-    } catch (e) {
-      return res.status(502).json({ error: `Could not start M-Pesa payment: ${e.message}` })
+      if (typeof stk.CheckoutRequestID !== 'string' || !stk.CheckoutRequestID ||
+        typeof stk.MerchantRequestID !== 'string' || !stk.MerchantRequestID) {
+        throw new Error('Daraja response omitted request identifiers')
+      }
+      const saved = db.prepare(
+        "UPDATE payment_transactions SET status = 'processing', mpesa_checkout_request_id = ?, mpesa_merchant_request_id = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ? AND status = 'pending'"
+      ).run(stk.CheckoutRequestID, stk.MerchantRequestID, paymentId, bid)
+      if (saved.changes !== 1) throw new Error('Could not save M-Pesa checkout request')
+      return res.status(202).json({ paymentId, checkoutRequestId: stk.CheckoutRequestID, simulated: false })
+    } catch {
+      db.prepare("UPDATE payment_transactions SET status = 'failed', updated_at = datetime('now') WHERE id = ? AND business_id = ? AND status = 'pending'")
+        .run(paymentId, bid)
+      console.error('Daraja STK Push request failed')
+      return res.status(502).json({ error: 'Could not start M-Pesa payment. Please try again.' })
     }
   }
 
@@ -1051,7 +1553,7 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
   const delay = Number(process.env.MPESA_SIM_DELAY_MS ?? 2500)
   setTimeout(() => {
     try {
-      completePayment(checkoutId, 'Q' + Math.random().toString(36).slice(2, 10).toUpperCase())
+      completePayment(checkoutId, 'Q' + Math.random().toString(36).slice(2, 10).toUpperCase(), Number(plan.monthly_price_kes))
     } catch (e) {
       console.error('simulated callback failed:', e)
     }
@@ -1059,37 +1561,93 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
   res.status(202).json({ paymentId, checkoutRequestId: checkoutId, simulated: true })
 })
 
-// Daraja callback: public (Safaricom cannot authenticate), protected by an
-// optional shared secret + checkout-id knowledge. Verifies the amount
-// server-side and activates the subscription atomically (replay-safe).
-app.post('/api/subscription/mpesa/callback', (req, res) => {
+// Daraja callback: authenticate the configured shared secret and validate all
+// success fields before atomically completing a payment.
+app.post('/api/subscription/mpesa/callback', async (req, res) => {
   const secret = process.env.DARAJA_CALLBACK_SECRET
-  if (secret && req.query.secret !== secret) {
+  if (typeof secret !== 'string' || secret.length < 32) {
+    return res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment callback verification is not configured' })
+  }
+  if (!matchesCallbackSecret(secret, req.query.secret)) {
     return res.status(401).json({ ResultCode: 1, ResultDesc: 'Invalid callback secret' })
   }
-  const cb = req.body?.Body?.stkCallback ?? req.body?.stkCallback ?? req.body
-  const checkoutId = cb?.CheckoutRequestID
-  const resultCode = Number(cb?.ResultCode ?? NaN)
+  const { config: darajaConfig, error: configError } = getDarajaSettings()
+  if (configError || (process.env.NODE_ENV === 'production' && !darajaConfig)) {
+    return res.status(503).json({ ResultCode: 1, ResultDesc: configError || 'Daraja verification is not configured' })
+  }
+  const body = req.body
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback payload' })
+  }
+  const cb = body?.Body?.stkCallback ?? body?.stkCallback ?? body
+  if (!cb || typeof cb !== 'object' || Array.isArray(cb)) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback payload' })
+  }
+  const checkoutId = typeof cb.CheckoutRequestID === 'string' ? cb.CheckoutRequestID.trim() : ''
+  const validResultCode = typeof cb.ResultCode === 'number' ||
+    (typeof cb.ResultCode === 'string' && /^-?\d+$/.test(cb.ResultCode.trim()))
+  const resultCode = Number(cb.ResultCode)
   if (!checkoutId) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Missing CheckoutRequestID' })
+  if (!validResultCode || !Number.isSafeInteger(resultCode)) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid ResultCode' })
+  }
 
   const payment = db.prepare('SELECT * FROM payment_transactions WHERE mpesa_checkout_request_id = ?').get(checkoutId)
   if (!payment) return res.status(404).json({ ResultCode: 1, ResultDesc: 'Unknown checkout request' })
-  if (payment.status === 'completed') return res.json({ ResultCode: 0, ResultDesc: 'Already processed' })
+  const merchantRequestId = typeof cb.MerchantRequestID === 'string' ? cb.MerchantRequestID.trim() : ''
+  if ((payment.mpesa_merchant_request_id && payment.mpesa_merchant_request_id !== merchantRequestId) ||
+    (darajaConfig && (!merchantRequestId || !payment.mpesa_merchant_request_id))) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'M-Pesa request identifiers do not match' })
+  }
+  if (payment.status === 'completed' || payment.status === 'failed') {
+    return res.json({ ResultCode: 0, ResultDesc: 'Already processed' })
+  }
+  if (!['pending', 'processing'].includes(payment.status)) {
+    return res.status(409).json({ ResultCode: 1, ResultDesc: 'Payment is not awaiting confirmation' })
+  }
+
+  if (darajaConfig) {
+    try {
+      const verifiedResultCode = await queryDarajaPayment(checkoutId, darajaConfig)
+      if (verifiedResultCode !== resultCode) {
+        return res.status(503).json({ ResultCode: 1, ResultDesc: 'Daraja has not confirmed this payment result' })
+      }
+    } catch {
+      console.error('Daraja payment verification failed')
+      return res.status(503).json({ ResultCode: 1, ResultDesc: 'Could not verify payment with Daraja' })
+    }
+  }
 
   if (resultCode !== 0) {
-    db.prepare("UPDATE payment_transactions SET status = 'failed', updated_at = datetime('now') WHERE id = ? AND status != 'completed'").run(payment.id)
+    db.prepare("UPDATE payment_transactions SET status = 'failed', raw_callback = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('pending', 'processing')")
+      .run(JSON.stringify(body), payment.id)
     return res.json({ ResultCode: 0, ResultDesc: 'Failure recorded' })
   }
 
-  const items = cb?.CallbackMetadata?.Item ?? []
-  const amount = Number(items.find((i) => i.Name === 'Amount')?.Value ?? NaN)
-  if (Number.isFinite(amount) && Math.round(amount) !== Math.round(Number(payment.amount_kes))) {
-    db.prepare("UPDATE payment_transactions SET status = 'failed', updated_at = datetime('now') WHERE id = ? AND status != 'completed'").run(payment.id)
-    audit(payment.business_id, 'subscription.callback_amount_mismatch', 'payment_transactions', payment.id, { expected: payment.amount_kes, received: amount })
+  const items = cb.CallbackMetadata?.Item
+  if (!Array.isArray(items)) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'Missing callback metadata' })
+  }
+  const amountValue = items.find((item) => item?.Name === 'Amount')?.Value
+  const receiptValue = items.find((item) => item?.Name === 'MpesaReceiptNumber')?.Value
+  const validAmount = typeof amountValue === 'number' ||
+    (typeof amountValue === 'string' && amountValue.trim() !== '')
+  const amount = Number(amountValue)
+  const receipt = typeof receiptValue === 'string' ? receiptValue.trim() : ''
+  if (!validAmount || !Number.isSafeInteger(amount) || amount <= 0 || !receipt) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: 'Missing or invalid amount or M-Pesa receipt number' })
+  }
+  if (amount !== Number(payment.amount_kes)) {
+    const mismatch = completePayment(checkoutId, receipt, amount, body)
+    if (mismatch.error === 'Payment amount mismatch') {
+      return res.json({ ResultCode: 0, ResultDesc: 'Amount mismatch recorded' })
+    }
+    if (!mismatch.ok) return res.status(409).json({ ResultCode: 1, ResultDesc: mismatch.error })
+  }
+  const out = completePayment(checkoutId, receipt, amount, body)
+  if (out.error === 'Payment amount mismatch') {
     return res.json({ ResultCode: 0, ResultDesc: 'Amount mismatch recorded' })
   }
-  const receipt = String(items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value ?? 'UNKNOWN')
-  const out = completePayment(checkoutId, receipt)
   if (!out.ok) return res.status(409).json({ ResultCode: 1, ResultDesc: out.error })
   res.json({ ResultCode: 0, ResultDesc: 'Confirmation received.' })
 })

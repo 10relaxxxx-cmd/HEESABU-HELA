@@ -1,22 +1,39 @@
-// REST client for the HESABU HELA backend (Express + SQLite).
-// All requests go to /api and are proxied to the backend in development.
-// When a session token exists it is attached so every call is tenant-scoped.
 
-import { getToken } from '@/lib/auth'
+import { getAccessToken } from '@/lib/auth'
+import { useAppStore } from '@/store/appStore'
+
+// Local development defaults to /api.
+// Production can use VITE_API_URL, e.g. https://api.example.com/api.
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken()
-  const res = await fetch(`/api${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    ...init,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`)
+  const token = await getAccessToken()
+  const { business, activeBranchId } = useAppStore.getState()
+
+  const headers = new Headers(init?.headers)
+  headers.set('Content-Type', 'application/json')
+
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (business) headers.set('X-Business-ID', String(business.id))
+  if (activeBranchId !== null) {
+    headers.set('X-Branch-ID', String(activeBranchId))
   }
+
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+
+  const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+    ...init,
+    headers,
+  })
+
+  const data = await res.json().catch(() => ({}))
+
+  if (!res.ok) {
+    throw new Error(
+      (data as { error?: string }).error ?? `Request failed (${res.status})`
+    )
+  }
+
   return data as T
 }
 

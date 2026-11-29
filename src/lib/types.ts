@@ -1,7 +1,8 @@
 export type Role = 'owner' | 'admin' | 'manager' | 'cashier' | 'inventory_manager' | 'accountant'
+export type EntityId = number | string
 
 export interface Profile {
-  id: number
+  id: EntityId
   full_name: string
   email: string
   phone: string | null
@@ -9,7 +10,7 @@ export interface Profile {
 }
 
 export interface Business {
-  id: number
+  id: EntityId
   name: string
   business_type: string
   phone: string | null
@@ -24,9 +25,9 @@ export interface Business {
 }
 
 export interface BusinessMember {
-  id: number
-  business_id: number
-  user_id: number | null
+  id: EntityId
+  business_id: EntityId
+  user_id: EntityId | null
   email: string
   full_name: string | null
   role: Role
@@ -34,8 +35,8 @@ export interface BusinessMember {
 }
 
 export interface Branch {
-  id: number
-  business_id: number
+  id: EntityId
+  business_id: EntityId
   name: string
   location: string | null
   phone: string | null
@@ -44,7 +45,7 @@ export interface Branch {
 }
 
 export interface Plan {
-  id: number
+  id: EntityId
   name: string
   description: string | null
   monthly_price_kes: number
@@ -57,9 +58,9 @@ export interface Plan {
 }
 
 export interface Subscription {
-  id: number
-  business_id: number
-  plan_id: number
+  id: EntityId
+  business_id: EntityId
+  plan_id: EntityId
   status: 'trial' | 'active' | 'past_due' | 'expired' | 'cancelled'
   trial_ends_at: string | null
   current_period_start: string | null
@@ -96,7 +97,7 @@ export interface Product {
 export interface InventoryMovement {
   id: number
   business_id: number
-  branch_id: number | null
+  branch_id: EntityId | null
   product_id: number
   movement_type: string
   quantity: number
@@ -125,7 +126,7 @@ export interface Customer {
 export interface Sale {
   id: number
   business_id: number
-  branch_id: number | null
+  branch_id: EntityId | null
   customer_id: number | null
   receipt_number: string
   subtotal: number
@@ -154,7 +155,7 @@ export interface Supplier {
 export interface Purchase {
   id: number
   business_id: number
-  branch_id: number | null
+  branch_id: EntityId | null
   supplier_id: number | null
   purchase_reference: string
   invoice_reference: string | null
@@ -169,7 +170,7 @@ export interface Purchase {
 export interface Expense {
   id: number
   business_id: number
-  branch_id: number | null
+  branch_id: EntityId | null
   category_id: number | null
   description: string
   amount: number

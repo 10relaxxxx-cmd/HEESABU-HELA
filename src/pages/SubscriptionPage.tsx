@@ -5,7 +5,7 @@ import { api } from '@/lib/api'
 import { useAppStore, daysLeft, isRestricted } from '@/store/appStore'
 import { useToast } from '@/components/Toast'
 import { formatKES, formatDate } from '@/lib/format'
-import type { Plan } from '@/lib/types'
+import type { EntityId, Plan } from '@/lib/types'
 
 interface PaymentRecord {
   id: number
@@ -22,7 +22,7 @@ export function SubscriptionPage() {
   const toast = useToast()
 
   const [plans, setPlans] = useState<Plan[]>([])
-  const [selectedPlan, setSelectedPlan] = useState<number | ''>('')
+  const [selectedPlan, setSelectedPlan] = useState<EntityId | ''>('')
   const [phone, setPhone] = useState('')
   const [paying, setPaying] = useState(false)
   const [payments, setPayments] = useState<PaymentRecord[]>([])

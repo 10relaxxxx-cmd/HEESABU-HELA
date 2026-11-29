@@ -14,6 +14,11 @@ npm run server   # API on http://localhost:3001
 npm run dev      # frontend on http://localhost:5173 (proxies /api to the backend)
 ```
 
+The Express script uses Node's native optional `.env` loader (Node 22.9+).
+Copy `.env.example` to `.env` for local server configuration; `.env` is ignored
+by Git. Keep Daraja credentials in this server-only file or a deployment secret
+manager, never in `VITE_*` variables.
+
 On first run the backend seeds a demo business (**Nakuru Mart Ltd**) with products,
 stock, customers, suppliers, expenses and a week of sales history so every module
 is demonstrable. Delete `data/hesabuhela.db` to reset.
@@ -37,32 +42,32 @@ npm run build && npm run server   # API serves dist/ on port 3001
   blocked unless the business explicitly allows it.
 - **Idempotent checkout:** every sale carries an `idempotency_key`; retries
   return the original sale instead of double-charging stock.
-- **M-Pesa:** `POST /api/subscription/pay` simulates a Daraja STK Push and
-  confirms payment server-side after a short delay, then activates the plan.
-  The frontend polls payment status. To go live with real Daraja, replace the
-  simulated confirmation in `server/index.js` with the Daraja STK Push +
-  callback flow (reference implementation kept in `supabase/functions/`).
+- **M-Pesa:** `POST /api/subscription/pay` simulates payment only in development.
+  Express remains the canonical integration, but live Daraja configuration is
+  explicitly refused during this phase. The frontend polls payment status.
 
 ## Database
 
-Schema is created automatically by `server/db.js` (25 tables mirroring the
-PostgreSQL design in `supabase/migrations/0001_initial_schema.sql`, which is
-kept as the reference for a future Postgres migration). Plans are seeded from
-the database — prices are never hardcoded in the frontend.
+The active SQLite schema is created by `server/db.js` (25 tables); the Supabase SQL file is historical reference
+material and is not the selected PostgreSQL target. A separate Neon-compatible
+schema and versioned runner are in `server/postgres/`. PostgreSQL migrations
+must be invoked explicitly and are never run by the SQLite server. Plans are
+seeded from the database — prices are never hardcoded in the frontend.
 
 ## Architecture notes
 
-- **Tenant isolation:** every business-owned table has `business_id` and RLS policies
-  built on `user_business_ids()` / `user_admin_business_ids()`.
-- **Inventory:** `products.stock_quantity` is only ever changed by the
-  `record_stock_movement()` function, which writes to the `inventory_movements`
-  ledger inside the same transaction. Negative stock is blocked unless the
-  business explicitly allows it.
-- **Sales:** `complete_sale()` recomputes totals from authoritative product prices,
-  validates stock, writes sale/items/payments, decrements inventory and updates
-  customer balances atomically. Idempotent via `idempotency_key`.
-- **Trials:** one 30-day trial per user, enforced in `complete_onboarding()`
-  (server-side), not in the frontend.
+- **Tenant isolation:** Express resolves the business from its authenticated
+  session and scopes SQLite queries by business. The Neon target adds
+  business-scoped composite foreign keys; these do not replace Express
+  authorization.
+- **Inventory:** `recordStockMovement()` in `server/index.js` updates the
+  product balance and inventory ledger in the same SQLite transaction.
+- **Sales:** Express recomputes prices/totals and performs sale, payment, stock,
+  and customer-balance changes in a SQLite transaction. Idempotency uses
+  `idempotency_key`; unpaid/partial credit sales remain supported.
+- **Trials:** Express registration creates a 30-day trial without a payment
+  card. PostgreSQL trial creation and subscription-state rules are specified
+  separately in [Neon-Migration-Plan.md](./Neon-Migration-Plan.md).
 - **Gross profit:** revenue minus the cost price recorded on each sale line at the
   time of sale. Revenue is never presented as profit.
 
@@ -70,10 +75,9 @@ the database — prices are never hardcoded in the frontend.
 
 ### Phase 1 — Foundation ✅
 - [x] Project structure (Vite + React + TS + Tailwind v4)
-- [x] Supabase client + environment configuration
+- [x] Express API and SQLite database configuration (active)
 - [x] App opens directly on the dashboard (no route guards); business registration added at `/signup` (per product decision reversal)
-- [x] Database schema with UUIDs, FKs, indexes, constraints
-- [x] RLS on all business-owned tables
+- [x] SQLite schema with integer IDs, foreign keys, indexes, and constraints
 - [x] Business onboarding with plan selection
 - [x] Server-side 30-day trial creation (one per user)
 - [x] Dashboard layout (sidebar, topbar, branch selector, notifications, subscription badge)
@@ -88,7 +92,7 @@ the database — prices are never hardcoded in the frontend.
 - [x] Stock adjustments UI
 - [x] Low-stock alerts (dashboard + inventory page)
 - [x] CSV import/export for products
-- [x] Business-level security via RLS + security-definer functions
+- [x] Business-level authorization through the Express API
 
 ### Phase 3 — Point of Sale ✅
 - [x] POS interface with product grid, search, category filter
@@ -96,7 +100,7 @@ the database — prices are never hardcoded in the frontend.
 - [x] Discounts and tax calculation (server recomputes)
 - [x] Customer selection + quick-add customer
 - [x] Cash / M-Pesa reference / customer credit checkout
-- [x] Atomic checkout via `complete_sale()` (idempotent)
+- [x] Atomic, idempotent checkout through Express and SQLite
 - [x] Receipt generation + print
 - [x] Sales history with receipt view
 
@@ -124,10 +128,10 @@ the database — prices are never hardcoded in the frontend.
 - [ ] Inventory transfers between branches (schema supports `transfer_out`/`transfer_in`; UI pending)
 - [ ] Branch-level reporting filters (schema supports `branch_id`; UI pending)
 
-### Phase 7 — SaaS Billing ✅ (code complete, needs Daraja credentials)
+### Phase 7 — SaaS Billing ✅ (SQLite implementation; live Daraja disabled)
 - [x] Subscription page with plan selection (prices from DB, never hardcoded)
-- [x] M-Pesa STK Push Edge Function (service role, idempotent)
-- [x] Daraja callback Edge Function (verifies amount, activates subscription)
+- [x] Express M-Pesa flow and payment history
+- [x] Server-side callback validation and atomic SQLite subscription activation
 - [x] Payment history with M-Pesa receipt numbers
 - [x] Restricted mode banner on expiry (data preserved)
 - [ ] Platform admin panel (separate operator area)
@@ -155,7 +159,7 @@ the database — prices are never hardcoded in the frontend.
 - [x] **AuthN/AuthZ**: every API route requires a session (Bearer token) unless public; `NODE_ENV=production` + `DEMO_ACCESS=0` → unauthenticated requests get **401** (no demo fallback); invalid/foreign membership → **403**
 - [x] **Role-based authorization**: `requireRole()` guards all 31 mutating routes — catalogue (owner/admin/manager/inventory_manager), sales (+cashier), operations (+accountant), purchases, admin-only (settings/branches/employees/pay)
 - [x] **Subscription enforcement server-side**: trials are exactly **30 days**; past `trial_ends_at`/`current_period_end` the API flips status to `expired`, bootstrap reports `restricted: true`, and every mutating route returns **403 `SUBSCRIPTION_EXPIRED`** (reads stay open; `/subscription/pay` is exempt so renewal always works)
-- [x] **M-Pesa**: simulated activation is unreachable in production — without `DARAJA_*` config a production pay attempt returns **501**; the callback endpoint (`POST /api/subscription/mpesa/callback`, optional `DARAJA_CALLBACK_SECRET`) verifies the amount against the plan price and activates the subscription **atomically and idempotently** (replays are acknowledged but never extend the period; mismatches mark the payment `failed`)
+- [x] **M-Pesa**: simulated activation is unreachable in production; live Daraja requests are disabled in this phase; callback completion remains server-side and idempotent
 - [x] **Demo seeding**: `seed.js` is development-only — skipped when `SEED_DEMO=0`, and in production it requires an explicit `SEED_DEMO=1`
 - [x] **Branch transfers**: `POST /api/inventory/transfer` moves stock atomically between branches (source `branch_stock` must have balance; transfer + `transfer_out`/`transfer_in` ledger rows in one transaction) with a full history UI at `/app/transfers`
 - [x] **Branch-filtered reporting**: `/api/dashboard` and `/api/reports` accept `branchId=`; the topbar branch selector drives the dashboard and Reports has its own branch filter
@@ -164,7 +168,8 @@ the database — prices are never hardcoded in the frontend.
 
 ## Security rules enforced
 
-- **No frontend secrets**: Daraja credentials exist only as server env vars (`DARAJA_CONSUMER_KEY/SECRET/SHORTCODE/PASSKEY/CALLBACK_URL`); the browser only ever sends a session Bearer token.
+- **No frontend secrets**: database URLs, Daraja credentials, and callback secrets are server-only; none belong in `VITE_*` variables.
+- **Express is canonical**: authentication, business authorization, and M-Pesa callbacks remain in Express. Supabase Auth and Supabase Edge Functions are not enabled or part of the approved Neon architecture.
 - **Tenant scoping**: every query is `WHERE business_id = ?` resolved from the session — never from the request body.
 - **Server-side authz**: roles are re-checked per request (`requireRole`); the UI hides what you cannot do, the API refuses it.
 - **Financial totals are never trusted from the frontend**: checkout recomputes prices/totals/tax, clamps discounts, and validates payments atomically in one SQLite transaction.
@@ -182,10 +187,29 @@ the database — prices are never hardcoded in the frontend.
 | `DEMO_ACCESS` | on in dev | Set `0` to disable the unauthenticated demo fallback (always effectively off in production) |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
 | `MPESA_SIM_DELAY_MS` | `2500` | Dev simulator delay before the simulated STK callback |
-| `DARAJA_*` | unset | When all set, pay initiates a real STK Push; unset in production → pay returns 501 |
+| `DARAJA_*` | unset (`DARAJA_ENV=sandbox` in `.env.example`) | Configure complete server-side credentials to initiate STK Push; the sandbox requires shortcode `174379`; unset in production → pay returns 501 |
 | `RESEND_API_KEY` | unset | Resend API key used to deliver support tickets |
 | `SUPPORT_EMAIL` | unset | Inbox that receives submitted support tickets |
 | `SUPPORT_FROM_EMAIL` | unset | Verified sender address for ticket emails |
+| `AUTH_PROVIDER` | `sqlite` | Keep SQLite active; PostgreSQL is not selected by the application yet |
+| `DATABASE_URL` | unset | Server-only Neon/PostgreSQL URL used only by the explicit migration runner; SQLite startup ignores it |
+| `POSTGRES_POOL_MAX` | `5` | Maximum PostgreSQL pool size for the standalone migration/readiness tools (1–20) |
+| `VITE_AUTH_PROVIDER` | `sqlite` | Keep Express-managed authentication active |
+| `DARAJA_*` | unset | Live Daraja payments are disabled in this phase; do not configure production credentials |
+
+Supabase migration files, provider settings, and Edge Function code are
+historical/unselected scaffolding. Do not configure Supabase Auth or Edge
+Functions. The selected authentication remains Express-managed with scrypt
+password hashes and SHA-256-hashed random bearer sessions. See
+[Neon-Migration-Plan.md](./Neon-Migration-Plan.md) and
+[Neon-Schema-Mapping.md](./Neon-Schema-Mapping.md) for the approved future
+PostgreSQL design and open decisions. `npm run db:pg:migrate` is a separate,
+explicit command; do not run it against production or a real Neon database in
+Phase A.
+
+Daraja live payments are disabled for this phase. Keep all Daraja credentials
+and callback secrets empty and never put them in the frontend. The Neon
+migration foundation does not initiate STK Push requests or contact Safaricom.
 
 Support tickets can be submitted any time from **24/7 Support** in the app. Delivery
 uses the Resend email API; configure all three support variables above with a
@@ -194,9 +218,11 @@ verified sender address for ticket submission to work.
 ## Testing
 
 ```bash
-npm test                    # 14 API specs (node:test): isolation, roles, idempotency,
-                            # atomicity, credit, callback replay, trial expiry, prod pay gate
+npm test                    # node:test auto-discovers SQLite and migration-foundation tests
 node e2e-checklist.mjs      # Playwright browser E2E (needs dev servers running)
 npm run lint                # oxlint — 0 errors
 npx tsc -b && npm run build # type-check + production bundle
 ```
+
+PostgreSQL integration tests run only when `POSTGRES_TEST_DATABASE_URL` is
+explicitly provided for a disposable database. They are skipped otherwise.

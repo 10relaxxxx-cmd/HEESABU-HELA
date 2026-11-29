@@ -1,12 +1,12 @@
 import { create } from 'zustand'
-import type { Business, Branch, BusinessMember, Subscription, Plan, Profile } from '@/lib/types'
+import type { Business, Branch, BusinessMember, Subscription, Plan, Profile, EntityId } from '@/lib/types'
 
 interface AppState {
   profile: Profile | null
   business: Business | null
   membership: BusinessMember | null
   branches: Branch[]
-  activeBranchId: number | null
+  activeBranchId: EntityId | null
   subscription: Subscription | null
   plan: Plan | null
   loading: boolean
@@ -14,7 +14,7 @@ interface AppState {
   setBusiness: (b: Business | null) => void
   setMembership: (m: BusinessMember | null) => void
   setBranches: (b: Branch[]) => void
-  setActiveBranchId: (id: number | null) => void
+  setActiveBranchId: (id: EntityId | null) => void
   setSubscription: (s: Subscription | null) => void
   setPlan: (p: Plan | null) => void
   setLoading: (l: boolean) => void

@@ -12,8 +12,16 @@ export async function startApp(extraEnv = {}) {
   process.env.DEMO_ACCESS = '0' // force authentication everywhere
   process.env.NODE_ENV = 'test'
   process.env.MPESA_SIM_DELAY_MS = process.env.MPESA_SIM_DELAY_MS || '60000' // sim must not auto-complete mid-test
-  delete process.env.DARAJA_CONSUMER_KEY
-  delete process.env.DARAJA_CALLBACK_SECRET
+  for (const key of [
+    'DARAJA_ENV',
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+    'DARAJA_CALLBACK_SECRET',
+  ]) delete process.env[key]
+  process.env.DARAJA_CALLBACK_SECRET = 'test-callback-secret-0123456789abcdef'
   Object.assign(process.env, extraEnv)
 
   const { app } = await import('../server/index.js')

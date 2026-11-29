@@ -90,9 +90,11 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
   method TEXT NOT NULL DEFAULT 'mpesa',
   status TEXT NOT NULL DEFAULT 'pending',
   mpesa_checkout_request_id TEXT,
+  mpesa_merchant_request_id TEXT,
   mpesa_receipt_number TEXT,
   phone_number TEXT,
   idempotency_key TEXT UNIQUE,
+  raw_callback TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -316,6 +318,14 @@ CREATE TABLE IF NOT EXISTS inventory_transfers (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
+
+const paymentColumns = new Set(db.pragma('table_info(payment_transactions)').map((column) => column.name))
+if (!paymentColumns.has('mpesa_merchant_request_id')) {
+  db.exec('ALTER TABLE payment_transactions ADD COLUMN mpesa_merchant_request_id TEXT')
+}
+if (!paymentColumns.has('raw_callback')) {
+  db.exec('ALTER TABLE payment_transactions ADD COLUMN raw_callback TEXT')
+}
 
 // Add features column to databases created before it existed.
 try { db.exec('ALTER TABLE plans ADD COLUMN features TEXT') } catch { /* column already exists */ }

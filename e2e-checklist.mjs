@@ -1,5 +1,4 @@
-// Full production-checklist E2E: landing → signup → business registration →
-// dashboard → POS → transfers → reports → subscription → sign-out → 401 guard.
+
 import { chromium } from 'playwright'
 
 const BASE = 'http://localhost:5173'

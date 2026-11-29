@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api'
-import type { Sale } from '@/lib/types'
+import type { EntityId, Sale } from '@/lib/types'
 
 export function useSales() {
   const [sales, setSales] = useState<Sale[]>([])
@@ -38,7 +38,7 @@ export interface PaymentInput {
  * Totals are recomputed on the server from authoritative prices.
  */
 export async function completeSale(opts: {
-  branchId: number | null
+  branchId: EntityId | null
   customerId: number | null
   items: CartItem[]
   payments: PaymentInput[]

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useAppStore, isRestricted, daysLeft } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
-import { clearToken } from '@/lib/auth'
+import { clearToken, isSupabaseAuthEnabled, signOut } from '@/lib/auth'
 import { api } from '@/lib/api'
 import type { AppNotification } from '@/lib/types'
 
@@ -65,6 +65,7 @@ export function AppLayout() {
   const [notifs, setNotifs] = useState<AppNotification[]>([])
   const [showNotifs, setShowNotifs] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const navigate = useNavigate()
 
@@ -190,7 +191,7 @@ export function AppLayout() {
             <div className="relative hidden sm:block ml-2">
               <select
                 value={activeBranchId ?? ''}
-                onChange={(e) => setActiveBranchId(Number(e.target.value))}
+                onChange={(e) => setActiveBranchId(e.target.value)}
                 className="appearance-none pl-3.5 pr-9 py-2 border border-ink-200 rounded-lg text-[13px] font-medium bg-white shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500"
               >
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -254,12 +255,28 @@ export function AppLayout() {
                 </div>
                 <button className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => navigate('/app/settings')}>Settings</button>
                 <button className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => navigate('/app/subscription')}>Subscription & billing</button>
+                {logoutError && <p className="px-4 py-2 text-xs text-red-600">{logoutError}</p>}
                 <button
                   className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 border-t border-border mt-1"
                   onClick={async () => {
-                    try { await api.post('/auth/logout') } catch { /* ignore */ }
-                    clearToken()
-                    window.location.href = '/'
+                    setLogoutError(null)
+                    try {
+                      if (isSupabaseAuthEnabled()) {
+                        await signOut()
+                      } else {
+                        try {
+                          await api.post('/auth/logout')
+                        } catch (error) {
+                          console.error('Could not revoke the server session during sign out.', error)
+                        } finally {
+                          clearToken()
+                        }
+                      }
+                      useAppStore.getState().reset()
+                      window.location.href = '/'
+                    } catch (error) {
+                      setLogoutError(error instanceof Error ? error.message : 'Sign out failed.')
+                    }
                   }}
                 >
                   Sign out

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api'
-import type { InventoryMovement, Product } from '@/lib/types'
+import type { EntityId, InventoryMovement, Product } from '@/lib/types'
 
 export function useInventoryMovements(productId?: number) {
   const [movements, setMovements] = useState<InventoryMovement[]>([])
@@ -35,7 +35,7 @@ export function useLowStock() {
  * The client never writes stock quantities directly.
  */
 export async function adjustStock(opts: {
-  branchId: number | null
+  branchId: EntityId | null
   productId: number
   movementType: 'initial' | 'received' | 'damaged' | 'adjustment' | 'correction' | 'returned'
   quantity: number

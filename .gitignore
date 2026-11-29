@@ -12,6 +12,20 @@ dist
 dist-ssr
 *.local
 
+# Environment files
+.env*
+!.env.example
+
+# Local SQLite databases
+data/*.db
+data/*.db-*
+
+# Test and compiler output
+coverage
+playwright-report
+test-results
+*.tsbuildinfo
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

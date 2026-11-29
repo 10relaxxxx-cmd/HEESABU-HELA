@@ -1,7 +1,7 @@
 // Membership-scoped authorization: roles decide what each member may do.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { startApp, api, register, createProduct, setStock, registerBody } from './helpers.mjs'
+import { startApp, api, register, createProduct, setStock } from './helpers.mjs'
 
 const { base, server } = await startApp()
 after(() => server.close())
@@ -92,4 +92,24 @@ test('suspended members lose access', async () => {
   // And they cannot log back into this business
   const relogin = await api(base, 'POST', '/api/auth/login', { body: { email: empEmail, password: 'secret123', businessId: bizId } })
   assert.equal(relogin.status, 403)
+})
+
+test('employee management cannot assign or promote a member to owner', async () => {
+  const owner = await register(base, { businessName: 'Owner Role Mart' })
+  const invalidInvite = await api(base, 'POST', '/api/employees', {
+    token: owner.token,
+    body: { email: 'owner-injection@test.co.ke', role: 'owner' },
+  })
+  assert.equal(invalidInvite.status, 400)
+
+  const invited = await api(base, 'POST', '/api/employees', {
+    token: owner.token,
+    body: { email: 'manager-role@test.co.ke', role: 'manager' },
+  })
+  assert.equal(invited.status, 201)
+  const promotion = await api(base, 'PUT', `/api/employees/${invited.data.id}`, {
+    token: owner.token,
+    body: { role: 'owner' },
+  })
+  assert.equal(promotion.status, 400)
 })

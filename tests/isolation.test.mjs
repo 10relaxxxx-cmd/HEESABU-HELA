@@ -91,3 +91,104 @@ test('bootstrap is token-scoped', async () => {
   assert.equal(bootB.business.name, 'Scoped Biz B')
   assert.notEqual(bootA.business.id, bootB.business.id)
 })
+
+test('checkout and inventory reject foreign branch and customer ids', async () => {
+  const a = await register(base, { businessName: 'Ownership A' })
+  const b = await register(base, { businessName: 'Ownership B' })
+  const branchA = (await api(base, 'GET', '/api/bootstrap', { token: a.token })).data.branches[0].id
+  const branchB = (await api(base, 'GET', '/api/bootstrap', { token: b.token })).data.branches[0].id
+  const product = await createProduct(base, a.token, { name: 'Owned stock', sku: 'OWNED-1', selling_price: 10 })
+  await setStock(base, a.token, product.id, 5)
+  const customerB = await api(base, 'POST', '/api/customers', { token: b.token, body: { name: 'Other tenant' } })
+
+  const foreignBranchAdjustment = await api(base, 'POST', '/api/inventory/adjust', {
+    token: a.token,
+    body: { branchId: branchB, productId: product.id, movementType: 'initial', quantity: 1 },
+  })
+  assert.equal(foreignBranchAdjustment.status, 400)
+
+  const foreignBranchSale = await api(base, 'POST', '/api/sales/checkout', {
+    token: a.token,
+    body: {
+      branchId: branchB,
+      items: [{ product_id: product.id, quantity: 1 }],
+      payments: [{ method: 'cash', amount: 10 }],
+      idempotencyKey: 'foreign-branch',
+    },
+  })
+  assert.equal(foreignBranchSale.status, 400)
+
+  const foreignCustomerSale = await api(base, 'POST', '/api/sales/checkout', {
+    token: a.token,
+    body: {
+      branchId: branchA,
+      customerId: customerB.data.id,
+      items: [{ product_id: product.id, quantity: 1 }],
+      payments: [{ method: 'cash', amount: 10 }],
+      idempotencyKey: 'foreign-customer',
+    },
+  })
+  assert.equal(foreignCustomerSale.status, 400)
+
+  const products = await api(base, 'GET', '/api/products', { token: a.token })
+  assert.equal(Number(products.data.find((item) => item.id === product.id).stock_quantity), 5)
+})
+
+test('update responses remain tenant-scoped', async () => {
+  const a = await register(base, { businessName: 'Scoped Update A' })
+  const b = await register(base, { businessName: 'Scoped Update B' })
+  const branchA = (await api(base, 'GET', '/api/bootstrap', { token: a.token })).data.branches[0]
+  const customerA = await api(base, 'POST', '/api/customers', { token: a.token, body: { name: 'A customer' } })
+  const supplierA = await api(base, 'POST', '/api/suppliers', { token: a.token, body: { business_name: 'A supplier' } })
+
+  const customerUpdate = await api(base, 'PUT', `/api/customers/${customerA.data.id}`, {
+    token: b.token,
+    body: { name: 'attempted disclosure' },
+  })
+  const supplierUpdate = await api(base, 'PUT', `/api/suppliers/${supplierA.data.id}`, {
+    token: b.token,
+    body: { business_name: 'attempted disclosure' },
+  })
+  const branchUpdate = await api(base, 'PUT', `/api/branches/${branchA.id}`, {
+    token: b.token,
+    body: { name: 'attempted disclosure' },
+  })
+
+  assert.equal(customerUpdate.status, 404)
+  assert.equal(supplierUpdate.status, 404)
+  assert.equal(branchUpdate.status, 404)
+})
+
+test('sale idempotency lookup never returns another business sale', async () => {
+  const a = await register(base, { businessName: 'Idempotency A' })
+  const b = await register(base, { businessName: 'Idempotency B' })
+  const branchA = (await api(base, 'GET', '/api/bootstrap', { token: a.token })).data.branches[0].id
+  const branchB = (await api(base, 'GET', '/api/bootstrap', { token: b.token })).data.branches[0].id
+  const productA = await createProduct(base, a.token, { name: 'A item', sku: 'IDEM-A', selling_price: 10 })
+  const productB = await createProduct(base, b.token, { name: 'B item', sku: 'IDEM-B', selling_price: 10 })
+  await setStock(base, a.token, productA.id, 2)
+  await setStock(base, b.token, productB.id, 2)
+
+  const saleA = await api(base, 'POST', '/api/sales/checkout', {
+    token: a.token,
+    body: {
+      branchId: branchA,
+      items: [{ product_id: productA.id, quantity: 1 }],
+      payments: [{ method: 'cash', amount: 10 }],
+      idempotencyKey: 'same-tenant-key',
+    },
+  })
+  assert.equal(saleA.status, 201)
+
+  const saleB = await api(base, 'POST', '/api/sales/checkout', {
+    token: b.token,
+    body: {
+      branchId: branchB,
+      items: [{ product_id: productB.id, quantity: 1 }],
+      payments: [{ method: 'cash', amount: 10 }],
+      idempotencyKey: 'same-tenant-key',
+    },
+  })
+  assert.equal(saleB.status, 400)
+  assert.notEqual(saleB.data?.saleId, saleA.data.saleId)
+})

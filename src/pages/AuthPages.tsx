@@ -1,12 +1,18 @@
-import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ArrowRight, ShieldCheck, Smartphone, CreditCard, CheckCircle2, Loader2, ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, Phone, User, Building2, MapPin, Headphones, BadgeCheck, RefreshCw, WifiOff } from 'lucide-react'
 import { Button, Input, Field, Select } from '@/components/ui'
 import { api } from '@/lib/api'
-import { setToken } from '@/lib/auth'
+import {
+  completeSupabaseOnboarding,
+  completeSupabaseOnboardingFromMetadata,
+  getSupabaseClient,
+  isSupabaseAuthEnabled,
+  setToken,
+} from '@/lib/auth'
 import { useToast } from '@/components/Toast'
 
 const phoneRegex = /^(\+?254|0)[17]\d{8}$/
@@ -50,6 +56,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   const navigate = useNavigate()
   const toast = useToast()
   const [serverError, setServerError] = useState<string | null>(null)
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
 
   const isRegister = mode === 'register'
@@ -66,28 +73,78 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
 
   async function onSubmit(values: RegisterForm | LoginForm) {
     setServerError(null)
+    setStatusMessage(null)
     try {
-      if (isRegister) {
-        const v = values as RegisterForm
-        const res = await api.post<{ token: string; business: { name: string } }>('/auth/register', {
-          businessName: v.businessName,
-          ownerName: v.ownerName,
-          email: v.email,
-          phone: v.phone.replace(/[\s-]/g, ''),
-          password: v.password,
-          businessType: v.businessType,
-          location: v.location || undefined,
-        })
-        setToken(res.token)
-        toast('success', `${res.business.name} created — your free trial has started!`)
+      if (isSupabaseAuthEnabled()) {
+        const supabase = getSupabaseClient()
+        if (isRegister) {
+          const v = values as RegisterForm
+          const phone = v.phone.replace(/[\s-]/g, '')
+          const { data, error } = await supabase.auth.signUp({
+            email: v.email.trim().toLowerCase(),
+            password: v.password,
+            options: {
+              emailRedirectTo: `${window.location.origin}/auth/callback`,
+              data: {
+                full_name: v.ownerName.trim(),
+                phone,
+                onboarding_business_name: v.businessName.trim(),
+                onboarding_business_type: v.businessType,
+                onboarding_location: v.location?.trim() ?? '',
+              },
+            },
+          })
+          if (error) throw error
+          if (!data.user) throw new Error('Supabase Auth did not return a user.')
+          if (!data.session) {
+            setStatusMessage('Check your email to confirm your account. Your business setup will finish securely after confirmation.')
+            return
+          }
+          await completeSupabaseOnboarding({
+            businessName: v.businessName,
+            ownerName: v.ownerName,
+            email: v.email,
+            phone,
+            businessType: v.businessType,
+            location: v.location,
+          })
+          toast('success', `${v.businessName} created — your free trial has started!`)
+        } else {
+          const v = values as LoginForm
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: v.email.trim().toLowerCase(),
+            password: v.password,
+          })
+          if (error) throw error
+          if (!data.session) throw new Error('Supabase Auth did not create a session.')
+          if (data.user.user_metadata.onboarding_business_name) {
+            await completeSupabaseOnboardingFromMetadata()
+          }
+          toast('success', 'Welcome back to HESABU HELA.')
+        }
       } else {
-        const v = values as LoginForm
-        const res = await api.post<{ token: string; business: { name: string } }>('/auth/login', {
-          email: v.email,
-          password: v.password,
-        })
-        setToken(res.token)
-        toast('success', `Welcome back to ${res.business.name}.`)
+        if (isRegister) {
+          const v = values as RegisterForm
+          const res = await api.post<{ token: string; business: { name: string } }>('/auth/register', {
+            businessName: v.businessName,
+            ownerName: v.ownerName,
+            email: v.email,
+            phone: v.phone.replace(/[\s-]/g, ''),
+            password: v.password,
+            businessType: v.businessType,
+            location: v.location || undefined,
+          })
+          setToken(res.token)
+          toast('success', `${res.business.name} created — your free trial has started!`)
+        } else {
+          const v = values as LoginForm
+          const res = await api.post<{ token: string; business: { name: string } }>('/auth/login', {
+            email: v.email,
+            password: v.password,
+          })
+          setToken(res.token)
+          toast('success', `Welcome back to ${res.business.name}.`)
+        }
       }
       navigate('/app', { replace: true })
     } catch (err) {
@@ -177,6 +234,11 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                 <span className="font-bold">!</span> {serverError}
               </div>
             )}
+            {statusMessage && (
+              <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+                {statusMessage}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
               {isRegister && (
@@ -232,6 +294,12 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                   </button>
                 </div>
               </Field>
+
+              {!isRegister && (
+                <div className="text-right -mt-2">
+                  <Link to="/reset-password" className="text-sm font-semibold text-emerald-700 hover:underline">Forgot password?</Link>
+                </div>
+              )}
 
               {!isRegister && (
                 <div className="flex items-center justify-between gap-3 pt-1">
@@ -300,4 +368,150 @@ export function SignupPage() {
 
 export function SigninPage() {
   return <AuthPage mode="login" />
+}
+
+export function AuthCallbackPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    async function finishAuthentication() {
+      try {
+        const supabase = getSupabaseClient()
+        const query = new URLSearchParams(location.search)
+        const code = query.get('code')
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code)
+          if (error) throw error
+        }
+
+        const { data, error } = await supabase.auth.getSession()
+        if (error) throw error
+        if (!data.session) throw new Error('The confirmation link is invalid or has expired.')
+        if (query.get('type') === 'recovery') {
+          navigate('/reset-password?recovery=1', { replace: true })
+          return
+        }
+
+        await completeSupabaseOnboardingFromMetadata()
+        if (!cancelled) navigate('/app', { replace: true })
+      } catch (error) {
+        if (!cancelled) {
+          setErrorMessage(error instanceof Error ? error.message : 'Account confirmation failed.')
+        }
+      }
+    }
+
+    void finishAuthentication()
+    return () => { cancelled = true }
+  }, [location.search, navigate])
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-[#f8fafc] px-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-xl">
+        <img src="/logo-icon.png" alt="HESABU HELA" className="mx-auto h-12 w-auto" />
+        <h1 className="mt-5 text-2xl font-extrabold text-slate-900">Confirming your account</h1>
+        {errorMessage ? (
+          <>
+            <p className="mt-3 text-sm text-red-700">{errorMessage}</p>
+            <Link to="/signin" className="mt-5 inline-flex font-bold text-emerald-700 hover:underline">Return to sign in</Link>
+          </>
+        ) : (
+          <p className="mt-3 text-sm text-slate-500">Please wait while we securely finish signing you in.</p>
+        )}
+      </div>
+    </main>
+  )
+}
+
+export function PasswordResetPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const recovery = new URLSearchParams(location.search).get('recovery') === '1'
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!recovery || !isSupabaseAuthEnabled()) return
+    let cancelled = false
+    async function verifyRecoverySession() {
+      try {
+        const { data, error } = await getSupabaseClient().auth.getSession()
+        if (error) throw error
+        if (!data.session) throw new Error('This password reset link is invalid or has expired.')
+      } catch (error) {
+        if (!cancelled) setErrorMessage(error instanceof Error ? error.message : 'Could not verify the reset link.')
+      }
+    }
+    void verifyRecoverySession()
+    return () => { cancelled = true }
+  }, [recovery])
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setStatusMessage(null)
+    setErrorMessage(null)
+    setIsSubmitting(true)
+    try {
+      if (!isSupabaseAuthEnabled()) {
+        throw new Error('Password reset requires Supabase Auth to be enabled.')
+      }
+      const supabase = getSupabaseClient()
+      if (recovery) {
+        if (password.length < 6) throw new Error('Password must be at least 6 characters.')
+        if (password !== confirmation) throw new Error('The passwords do not match.')
+        const { error } = await supabase.auth.updateUser({ password })
+        if (error) throw error
+        setStatusMessage('Your password has been updated.')
+        navigate('/signin', { replace: true })
+      } else {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+          redirectTo: `${window.location.origin}/auth/callback?type=recovery`,
+        })
+        if (error) throw error
+        setStatusMessage('If an account exists for that email, a password reset link has been sent.')
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Password reset failed.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-[#f8fafc] px-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-100 bg-white p-6 sm:p-8 shadow-xl">
+        <Link to="/" className="flex items-center justify-center gap-2 text-emerald-700">
+          <img src="/logo-icon.png" alt="" className="h-9 w-auto" />
+          <span className="font-extrabold tracking-tight">HESABU HELA</span>
+        </Link>
+        <h1 className="mt-6 text-2xl font-extrabold text-slate-900">{recovery ? 'Choose a new password' : 'Reset your password'}</h1>
+        <p className="mt-2 text-sm text-slate-500">
+          {recovery ? 'Enter a new password for your account.' : 'We will email you a secure link to reset your password.'}
+        </p>
+        {errorMessage && <p className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMessage}</p>}
+        {statusMessage && <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{statusMessage}</p>}
+        <form onSubmit={submit} className="mt-5 space-y-4">
+          {!recovery ? (
+            <Input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@business.co.ke" />
+          ) : (
+            <>
+              <Input type="password" required minLength={6} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+              <Input type="password" required minLength={6} autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder="Confirm new password" />
+            </>
+          )}
+          <Button type="submit" className="w-full h-11 !bg-emerald-700 !text-white" disabled={isSubmitting}>
+            {isSubmitting ? 'Please wait…' : recovery ? 'Update password' : 'Send reset link'}
+          </Button>
+        </form>
+        <Link to="/signin" className="mt-5 block text-center text-sm font-bold text-emerald-700 hover:underline">Back to sign in</Link>
+      </div>
+    </main>
+  )
 }
