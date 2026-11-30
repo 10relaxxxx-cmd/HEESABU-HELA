@@ -8,7 +8,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertActiveDatabaseProvider, resolveDatabaseProvider } from './db-provider.js'
 
+assertActiveDatabaseProvider(resolveDatabaseProvider())
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataDir = path.join(__dirname, '..', 'data')
 fs.mkdirSync(dataDir, { recursive: true })

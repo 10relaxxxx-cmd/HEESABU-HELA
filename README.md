@@ -55,11 +55,16 @@ npm run build && npm run server   # API serves dist/ on port 3001
 
 ## Database
 
-The active SQLite schema is created by `server/db.js` (25 tables); the Supabase SQL file is historical reference
-material and is not the selected PostgreSQL target. A separate Neon-compatible
-schema and versioned runner are in `server/postgres/`. PostgreSQL migrations
-must be invoked explicitly and are never run by the SQLite server. Plans are
-seeded from the database — prices are never hardcoded in the frontend.
+The active SQLite schema is created by `server/db.js` (29 application tables
+and four migration-marker tables). SQLite remains the only active application
+database. The separate Neon-compatible schema in `server/postgres/` has 25
+application tables and is not full parity; its versioned migrations are
+explicitly invoked and never run by the SQLite server. MariaDB 10.11 support is
+preparation-only: `mysql2` is a development dependency, its pool is opt-in, and
+the application rejects `DB_PROVIDER=mariadb`. See
+[MariaDB-Migration-Plan.md](./MariaDB-Migration-Plan.md) before any future
+migration work. Plans are seeded from the database — prices are never hardcoded
+in the frontend.
 SQLite applies a versioned payment-integrity migration that uniquely indexes
 non-empty M-Pesa checkout IDs, merchant request IDs, and receipts. If legacy
 duplicates exist, startup stops that migration and reports only the conflicting
