@@ -25,17 +25,95 @@ function validMariaDbEnv(overrides = {}) {
   }
 }
 
-test('SQLite remains the default and only active database provider', () => {
+function validSmtpEnv() {
+  return {
+    SMTP_HOST: 'smtp.example.test',
+    SMTP_PORT: '465',
+    SMTP_SECURE: 'true',
+    SMTP_USER: 'test@example.test',
+    SMTP_PASS: randomBytes(32).toString('hex'),
+    SMTP_FROM: 'test@example.test',
+    EMAIL_OTP_SECRET: randomBytes(32).toString('hex'),
+  }
+}
+
+test('SQLite remains development-only and production cannot fall back to it', () => {
   assert.equal(resolveDatabaseProvider({}), 'sqlite')
   assert.equal(resolveDatabaseProvider({ DB_PROVIDER: 'sqlite' }), 'sqlite')
-  assert.equal(assertActiveDatabaseProvider('sqlite'), 'sqlite')
+  assert.equal(assertActiveDatabaseProvider('sqlite', { NODE_ENV: 'development' }), 'sqlite')
   assert.equal(resolveDatabaseProvider({ DB_PROVIDER: 'mariadb' }), 'mariadb')
-  assert.throws(() => assertActiveDatabaseProvider('mariadb'), /preparation-only/)
+  assert.throws(() => assertActiveDatabaseProvider('sqlite', { NODE_ENV: 'production' }), /Production requires DB_PROVIDER=mariadb/)
+  assert.throws(() => assertActiveDatabaseProvider('sqlite', { NODE_ENV: 'Production' }), /Production requires DB_PROVIDER=mariadb/)
+  assert.equal(assertActiveDatabaseProvider('mariadb', { NODE_ENV: 'production' }), 'mariadb')
+  assert.equal(assertActiveDatabaseProvider('mariadb', { NODE_ENV: 'development' }), 'mariadb')
   assert.throws(() => resolveDatabaseProvider({ DB_PROVIDER: 'postgres' }), /Unsupported DB_PROVIDER/)
 })
 
-test('application startup rejects MariaDB before opening a SQLite database', (t) => {
+test('MariaDB application startup validates MariaDB config without opening SQLite', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-db-provider-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const dbPath = path.join(directory, 'must-not-be-created.db')
+  const indexModuleUrl = new URL('../server/index.js', import.meta.url).href
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', `await import(${JSON.stringify(indexModuleUrl)})`],
+    {
+      env: {
+        ...process.env,
+        ...validSmtpEnv(),
+        DB_PROVIDER: 'mariadb',
+        AUTH_PROVIDER: 'express',
+        DB_PATH: dbPath,
+        MYSQL_HOST: '',
+        MYSQL_DATABASE: '',
+        MYSQL_USER: '',
+        MYSQL_PASSWORD: '',
+      },
+      encoding: 'utf8',
+    }
+  )
+
+  assert.notEqual(child.status, 0)
+  assert.match(child.stderr, /MYSQL_HOST is required/)
+  assert.equal(fs.existsSync(dbPath), false)
+})
+
+test('MariaDB startup fails closed when the configured database is unavailable', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-db-unavailable-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const dbPath = path.join(directory, 'must-not-be-created.db')
+  const indexModuleUrl = new URL('../server/index.js', import.meta.url).href
+  const secret = randomBytes(32).toString('hex')
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', `await import(${JSON.stringify(indexModuleUrl)})`],
+    {
+      env: {
+        ...process.env,
+        ...validSmtpEnv(),
+        NODE_ENV: 'test',
+        DB_PROVIDER: 'mariadb',
+        AUTH_PROVIDER: 'express',
+        DB_PATH: dbPath,
+        MYSQL_HOST: 'localhost',
+        MYSQL_PORT: '1',
+        MYSQL_DATABASE: 'silverbo_hesabuhela',
+        MYSQL_USER: 'silverbo_hesabuhela',
+        MYSQL_PASSWORD: secret,
+        MYSQL_SSL: 'false',
+      },
+      encoding: 'utf8',
+    }
+  )
+
+  assert.notEqual(child.status, 0)
+  assert.match(child.stderr, /MariaDB connection check failed/)
+  assert.doesNotMatch(child.stderr, new RegExp(secret))
+  assert.equal(fs.existsSync(dbPath), false)
+})
+
+test('production startup rejects the SQLite default before creating a database file', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-prod-db-provider-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
   const dbPath = path.join(directory, 'must-not-be-created.db')
   const dbModuleUrl = new URL('../server/db.js', import.meta.url).href
@@ -43,13 +121,13 @@ test('application startup rejects MariaDB before opening a SQLite database', (t)
     process.execPath,
     ['--input-type=module', '-e', `await import(${JSON.stringify(dbModuleUrl)})`],
     {
-      env: { ...process.env, DB_PROVIDER: 'mariadb', DB_PATH: dbPath },
+      env: { ...process.env, NODE_ENV: 'production', DB_PROVIDER: 'sqlite', DB_PATH: dbPath },
       encoding: 'utf8',
     }
   )
 
   assert.notEqual(child.status, 0)
-  assert.match(child.stderr, /MariaDB is preparation-only/)
+  assert.match(child.stderr, /Production requires DB_PROVIDER=mariadb/)
   assert.equal(fs.existsSync(dbPath), false)
 })
 
@@ -66,6 +144,9 @@ test('MariaDB configuration validates required fields and safe pool defaults', (
   assert.equal(config.connectionLimit, 5)
   assert.equal(config.multipleStatements, false)
   assert.equal(config.decimalNumbers, false)
+  assert.equal(config.dateStrings, true)
+  assert.equal(config.supportBigNumbers, true)
+  assert.equal(config.bigNumberStrings, false)
 
   const sslConfig = getMariaDbConfig(validMariaDbEnv({ MYSQL_SSL: 'true' }))
   assert.deepEqual(sslConfig.ssl, { rejectUnauthorized: true })
@@ -87,6 +168,17 @@ test('MariaDB configuration rejects missing credentials and invalid ports or SSL
   assert.throws(
     () => getMariaDbConfig(validMariaDbEnv({ MYSQL_SSL: 'sometimes' })),
     /MYSQL_SSL must be "true" or "false"/
+  )
+  assert.throws(
+    () => getMariaDbConfig(validMariaDbEnv({ MYSQL_DATABASE: 'silverbo_vickadmin' })),
+    /portfolio database is not an allowed/
+  )
+  assert.throws(
+    () => getMariaDbConfig(validMariaDbEnv({
+      NODE_ENV: 'production',
+      MYSQL_DATABASE: 'hesabu_test',
+    })),
+    /approved database and application user/
   )
 })
 

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { CreditCard, Smartphone, CheckCircle2, Loader2, AlertTriangle, Clock } from 'lucide-react'
-import { Card, CardHeader, PageHeader, Button, Input, Field, Badge, Skeleton } from '@/components/ui'
+import { useCallback, useEffect, useState } from 'react'
+import { CreditCard, Smartphone, CheckCircle2, AlertTriangle, Clock } from 'lucide-react'
+import { Card, CardHeader, PageHeader, Button, Badge, Skeleton } from '@/components/ui'
 import { api } from '@/lib/api'
 import { useAppStore, daysLeft, isRestricted, subscriptionRestrictionMessage } from '@/store/appStore'
-import { useToast } from '@/components/Toast'
 import { formatKES, formatDate } from '@/lib/format'
 import type { EntityId, Plan, Subscription } from '@/lib/types'
 
@@ -14,15 +13,6 @@ interface PaymentRecord {
   status: string
   mpesa_receipt_number: string | null
   created_at: string
-  simulated?: boolean | null
-}
-
-interface PaymentStartResponse {
-  paymentId: number
-  checkoutRequestId: string | null
-  status: string
-  simulated: boolean | null
-  initiationUnknown?: boolean
 }
 
 export function SubscriptionPage() {
@@ -31,18 +21,10 @@ export function SubscriptionPage() {
   const restrictionReason = useAppStore((s) => s.restrictionReason)
   const setSubscription = useAppStore((s) => s.setSubscription)
   const setRestrictionReason = useAppStore((s) => s.setRestrictionReason)
-  const toast = useToast()
-
   const [plans, setPlans] = useState<Plan[]>([])
   const [selectedPlan, setSelectedPlan] = useState<EntityId | ''>('')
-  const [phone, setPhone] = useState('')
-  const [paying, setPaying] = useState(false)
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [paymentState, setPaymentState] = useState<'idle' | 'pending' | 'completed' | 'failed' | 'unavailable'>('idle')
-  const [paymentSimulated, setPaymentSimulated] = useState<boolean | null>(null)
-  const [paymentMessage, setPaymentMessage] = useState('')
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const refresh = useCallback(async () => {
     const [p, sub] = await Promise.all([
@@ -62,93 +44,13 @@ export function SubscriptionPage() {
     if (currentPlan && selectedPlan === '') setSelectedPlan(currentPlan.id)
   }, [currentPlan, selectedPlan])
 
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
-
   const chosen = plans.find((p) => p.id === selectedPlan)
   const left = daysLeft(subscription)
   const restricted = isRestricted(subscription)
 
-  // The backend starts the STK request and activates plans only after its
-  // server-side confirmation; non-production may use the existing simulator.
-  async function payWithMpesa() {
-    if (!chosen) return
-    const clean = phone.replace(/\s/g, '')
-    if (!/^(\+?254|0)7\d{8}$/.test(clean)) { toast('error', 'Enter a valid Kenyan M-Pesa number, e.g. 0712345678.'); return }
-    if (pollRef.current) clearInterval(pollRef.current)
-    pollRef.current = null
-    setPaying(true)
-    setPaymentState('pending')
-    setPaymentMessage('Starting payment request…')
-    try {
-      const started = await api.post<PaymentStartResponse>('/subscription/pay', { planId: chosen.id, phoneNumber: clean })
-      setPaymentSimulated(started.simulated)
-      setPaymentMessage(started.initiationUnknown
-        ? 'The server could not confirm whether the STK request reached Daraja. The payment remains pending; do not retry until its status is resolved.'
-        : started.simulated
-          ? 'Development simulator only: no real STK request or M-Pesa charge was made.'
-          : 'Payment request initiated. This is not confirmation of payment; waiting for server verification.')
-      let attempts = 0
-      let checking = false
-      pollRef.current = setInterval(async () => {
-        if (checking) return
-        checking = true
-        attempts++
-        try {
-          const payment = await api.get<PaymentRecord>(`/subscription/payments/${started.paymentId}`)
-          setPayments((current) => [
-            payment,
-            ...current.filter((record) => record.id !== payment.id),
-          ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id))
-          if (payment.simulated !== undefined) setPaymentSimulated(payment.simulated)
-          if (payment.status === 'completed' || payment.status === 'failed') {
-            if (pollRef.current) clearInterval(pollRef.current)
-            pollRef.current = null
-            setPaying(false)
-            setPaymentState(payment.status)
-            if (payment.status === 'completed') {
-              setPaymentMessage(payment.simulated
-                ? 'Development simulation completed. No real M-Pesa payment was made.'
-                : `Payment confirmed by the server${payment.mpesa_receipt_number ? ` (receipt ${payment.mpesa_receipt_number})` : ''}.`)
-              toast('success', payment.simulated
-                ? 'Development simulation completed; no real M-Pesa payment was made.'
-                : `Payment confirmed by the server${payment.mpesa_receipt_number ? ` — receipt ${payment.mpesa_receipt_number}` : ''}.`)
-              await refresh()
-            } else {
-              setPaymentMessage('Payment failed. The subscription was not activated.')
-              toast('error', 'Payment failed. The subscription was not activated.')
-            }
-          } else if (attempts > 15) {
-            if (pollRef.current) clearInterval(pollRef.current)
-            pollRef.current = null
-            setPaying(false)
-            setPaymentState('pending')
-            setPaymentMessage('No final result has been confirmed yet. The payment remains pending; check its history before trying again.')
-          }
-        } catch {
-          if (attempts > 15) {
-            if (pollRef.current) clearInterval(pollRef.current)
-            pollRef.current = null
-            setPaying(false)
-            setPaymentState('pending')
-            setPaymentMessage('Payment status is temporarily unavailable. No successful payment has been confirmed; check payment history before retrying.')
-          }
-        } finally {
-          checking = false
-        }
-      }, 1500)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not start the payment request.'
-      setPaymentState('unavailable')
-      setPaymentSimulated(null)
-      setPaymentMessage(`${message} No payment was confirmed.`)
-      toast('error', message)
-      setPaying(false)
-    }
-  }
-
   return (
     <div>
-      <PageHeader title="Subscription" subtitle="Manage your HESABU HELA plan and pay securely with M-Pesa." />
+      <PageHeader title="Subscription" subtitle="Manage your HESABU HELA plan and trial." />
 
       {loading ? (
         <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-32" />)}</div>
@@ -211,38 +113,20 @@ export function SubscriptionPage() {
             </Card>
 
             <Card>
-              <CardHeader title="Pay with M-Pesa" />
+              <CardHeader title="Subscription payments" />
               <div className="p-5 space-y-4">
                 <p className="text-sm text-ink-700">
-                  Payment availability depends on server configuration. When Daraja STK is enabled, approve the prompt on your phone.
-                  The development simulator sends no M-Pesa request and makes no real charge. Your subscription activates only after server confirmation.
+                  Automatic M-Pesa subscription payments are temporarily unavailable. Your plan will not be charged or activated through this page.
                 </p>
-                <Field label="M-Pesa phone number">
-                  <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0712 345 678" inputMode="tel" />
-                </Field>
                 <div className="flex justify-between text-sm border-t border-border pt-3">
                   <span className="text-ink-500">Amount due</span>
                   <span className="font-bold text-ink-900">{formatKES(chosen?.monthly_price_kes ?? 0)}</span>
                 </div>
-                <Button className="w-full" size="lg" disabled={paying || !chosen} onClick={payWithMpesa}>
-                  {paying
-                    ? <><Loader2 size={18} className="animate-spin" /> {paymentSimulated === true ? 'Running development simulation…' : 'Checking payment status…'}</>
-                    : <><Smartphone size={18} /> Pay {formatKES(chosen?.monthly_price_kes ?? 0)} with M-Pesa</>}
+                <Button className="w-full" size="lg" disabled>
+                  <Smartphone size={18} /> M-Pesa payments temporarily unavailable
                 </Button>
-                {paymentState !== 'idle' && (
-                  <p role="status" aria-live="polite" className={`text-sm ${
-                    paymentState === 'failed' || paymentState === 'unavailable'
-                      ? 'text-red-700'
-                      : paymentState === 'completed'
-                        ? 'text-emerald-700'
-                        : 'text-amber-700'
-                  }`}>
-                    {paymentMessage}
-                    {paymentState === 'pending' && paymentSimulated === null && !paymentMessage && 'Payment status is pending.'}
-                  </p>
-                )}
                 <p className="text-xs text-ink-500">
-                  Customer-initiated payments only. No automatic recurring deductions. Keep your M-Pesa receipt number for support queries.
+                  No payment is taken automatically. Contact support for subscription assistance.
                 </p>
               </div>
             </Card>

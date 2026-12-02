@@ -44,9 +44,6 @@ interface LandingStats {
   products: number
   branches: number
   sales30d: number
-  todaySales: number
-  lowStock: number
-  latestSale: number | null
 }
 
 function fmtCompact(n: number): string {
@@ -58,12 +55,12 @@ function fmtCompact(n: number): string {
 
 const FEATURES = [
   { icon: ShoppingCart, title: 'Blazing-fast Point of Sale', desc: 'Barcode scanning, touch-friendly product tiles, split payments (Cash · M-Pesa · credit) and printable receipts.', tint: 'bg-brand-50 text-brand-700' },
-  { icon: Boxes, title: 'Inventory you can trust', desc: 'Every stock change is recorded in an audit ledger. Negative stock is blocked by the server, never the browser.', tint: 'bg-sky-50 text-sky-700' },
-  { icon: Users, title: 'Customer credit & dunning', desc: 'Track who owes what, record repayments, and keep every shilling accounted for.', tint: 'bg-violet-50 text-violet-700' },
-  { icon: Smartphone, title: 'Subscription billing', desc: 'Manage your plan with server-side payment verification. Live Daraja payments are not currently available.', tint: 'bg-amber-50 text-amber-700' },
-  { icon: ShieldCheck, title: 'Business isolation & audit logs', desc: 'Multi-tenant by design: every row belongs to one business, every financial action is logged.', tint: 'bg-teal-50 text-teal-700' },
+  { icon: Boxes, title: 'Inventory you can trust', desc: 'Stock movements are recorded and validated on the server, with an audit history for your team.', tint: 'bg-sky-50 text-sky-700' },
+  { icon: Users, title: 'Customer credit & repayments', desc: 'Track customer balances, record repayments and review outstanding credit.', tint: 'bg-violet-50 text-violet-700' },
+  { icon: Smartphone, title: 'Subscription management', desc: 'Manage your plan with server-side payment verification. Live Daraja payments are not currently available.', tint: 'bg-amber-50 text-amber-700' },
+  { icon: ShieldCheck, title: 'Business-level access', desc: 'Business data is isolated, with audit history available for key inventory and financial operations.', tint: 'bg-teal-50 text-teal-700' },
   { icon: BarChart3, title: 'Reports that drive decisions', desc: 'Daily sales, best sellers, profit margins, expenses, stock valuation — export to CSV or PDF.', tint: 'bg-rose-50 text-rose-700' },
-  { icon: Building2, title: 'Multi-branch ready', desc: 'Run Nakuru, Mombasa and Kisumu from one account. Consolidated and per-branch views.', tint: 'bg-indigo-50 text-indigo-700' },
+  { icon: Building2, title: 'Multi-branch ready', desc: 'Manage branch operations and review per-branch or consolidated views, subject to your plan.', tint: 'bg-indigo-50 text-indigo-700' },
   { icon: CreditCard, title: '30-day free trial, no card', desc: 'Full access to every feature for 30 days. Upgrade only when you are convinced.', tint: 'bg-emerald-50 text-emerald-700' },
 ]
 
@@ -71,7 +68,7 @@ const FAQS = [
   { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. You can also install it to your home screen for a native-like experience.' },
   { q: 'What happens after my 30-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, your data stays safe and you can continue with limited access until you are ready.' },
   { q: 'How does subscription payment work?', a: 'Payment options depend on server configuration. The development simulator is not a real M-Pesa payment, and live Daraja payments are currently disabled.' },
-  { q: 'Can I run more than one branch?', a: 'Yes. Mwananchi Business and Premium plans support multiple branches with per-branch and consolidated reporting. Starter and Standard run a single branch.' },
+  { q: 'Can I run more than one branch?', a: 'Branch access depends on your plan. Review the current plan details above or contact us if you need help choosing.' },
   { q: 'Is my data safe?', a: 'Every record is scoped to your business, financial operations run in database transactions, and all stock movements are audited.' },
 ]
 
@@ -81,6 +78,8 @@ export function LandingPage() {
   const [plansLoading, setPlansLoading] = useState(true)
   const [plansError, setPlansError] = useState(false)
   const [stats, setStats] = useState<LandingStats | null>(null)
+  const [statsLoading, setStatsLoading] = useState(true)
+  const [statsUnavailable, setStatsUnavailable] = useState(false)
   const [openFaq, setOpenFaq] = useState<number | null>(0)
   const [mobileMenu, setMobileMenu] = useState(false)
 
@@ -94,143 +93,184 @@ export function LandingPage() {
     // Live figures: recomputed on every page load, so they update themselves
     // as new businesses register and sell. No hardcoded marketing numbers.
     api.get<LandingStats>('/stats')
-      .then((d) => { if (d && typeof d.businesses === 'number') setStats(d) })
-      .catch(() => { /* strip hidden when unavailable — never show fake figures */ })
+      .then((data) => {
+        const values = data && [data.businesses, data.products, data.branches, data.sales30d]
+        if (values && values.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+          setStats(data)
+        } else {
+          setStatsUnavailable(true)
+        }
+      })
+      .catch(() => { setStatsUnavailable(true) })
+      .finally(() => { setStatsLoading(false) })
   }, [])
 
   const yearly = (p: Plan) => Math.round(p.price * 10)
 
   return (
     <div className="min-h-screen bg-white text-ink-900 overflow-x-hidden">
+      {/* ── Contact and brand strip ── */}
+      <div className="bg-forest text-white/85 text-[13px]">
+        <div className="max-w-7xl mx-auto px-5 h-9 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <a href="mailto:biz@kinyua.co.ke" className="flex items-center gap-1.5 hover:text-white transition">
+              <Mail size={13} className="text-brand-400" />
+              <span className="hidden sm:inline">biz@kinyua.co.ke</span>
+            </a>
+            <a href="tel:0739039346" className="flex items-center gap-1.5 hover:text-white transition">
+              <Phone size={13} className="text-brand-400" />
+              0739039346
+            </a>
+          </div>
+          <p className="hidden md:block text-brand-300 font-semibold tracking-wide">Sell · Track · Grow — Web POS System</p>
+          <p className="hidden lg:block text-white/70">30-day free trial · No card required</p>
+        </div>
+      </div>
+
       {/* ── Nav ── */}
-      <header className="sticky top-0 z-50 bg-white/85 backdrop-blur border-b border-border">
+      <header className="sticky top-0 z-50 bg-white/90 backdrop-blur border-b border-border">
         <div className="max-w-7xl mx-auto px-5 h-[68px] flex items-center gap-4">
           <div className="flex items-center gap-2.5">
             <img src="/logo-icon.png" alt="" className="h-9 w-auto" />
             <span className="font-extrabold text-lg tracking-tight text-forest">HESABU <span className="text-brand-600">HELA</span></span>
           </div>
-          <nav className="hidden lg:flex items-center gap-7 ml-8 text-[14px] font-medium text-ink-600">
+          <nav className="hidden xl:flex items-center gap-6 ml-6 text-[14px] font-medium text-ink-600">
+            <a href="#about" className="hover:text-ink-900 transition">About</a>
             <a href="#features" className="hover:text-ink-900 transition">Features</a>
             <a href="#how" className="hover:text-ink-900 transition">How it works</a>
             <a href="#pricing" className="hover:text-ink-900 transition">Pricing</a>
             <a href="#faq" className="hover:text-ink-900 transition">FAQ</a>
           </nav>
           <div className="flex-1" />
-          <button onClick={() => navigate('/signin')} className="hidden sm:inline-flex items-center px-4 py-2 text-sm font-semibold text-ink-700 hover:bg-ink-100 rounded-lg transition">
+          <button onClick={() => navigate('/signin')} className="hidden sm:inline-flex items-center px-5 py-2 text-sm font-semibold text-ink-700 border border-ink-200 rounded-full hover:border-ink-300 hover:bg-ink-50 transition">
             Sign in
           </button>
-          <button onClick={() => navigate('/signup')} className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-brand-600 text-white rounded-lg shadow-sm hover:bg-brand-700 transition">
+          <button onClick={() => navigate('/signup')} className="hidden sm:inline-flex items-center gap-1.5 px-5 py-2 text-sm font-bold bg-brand-600 text-white rounded-full shadow-sm hover:bg-brand-700 transition">
             Start free trial
           </button>
-          <button className="lg:hidden p-2 -mr-2" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Menu">
+          <button className="xl:hidden p-2 -mr-2" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu}>
             {mobileMenu ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
         {mobileMenu && (
-          <nav className="lg:hidden border-t border-border bg-white px-5 py-3 flex flex-col gap-1 animate-fade-up">
-            {[['#features', 'Features'], ['#how', 'How it works'], ['#pricing', 'Pricing'], ['#faq', 'FAQ']].map(([href, label]) => (
+          <nav className="xl:hidden border-t border-border bg-white px-5 py-3 flex flex-col gap-1 animate-fade-up">
+            {[['#about', 'About'], ['#features', 'Features'], ['#how', 'How it works'], ['#pricing', 'Pricing'], ['#faq', 'FAQ']].map(([href, label]) => (
               <a key={href} href={href} onClick={() => setMobileMenu(false)} className="px-3 py-2.5 rounded-lg text-sm font-medium text-ink-700 hover:bg-ink-100">{label}</a>
             ))}
+            <button onClick={() => { setMobileMenu(false); navigate('/signup') }} className="mt-2 px-3 py-2.5 rounded-lg text-sm font-bold bg-brand-600 text-white text-center">Start free trial</button>
           </nav>
         )}
       </header>
 
       {/* ── Hero ── */}
-      <section className="relative">
-        <div className="absolute inset-0 bg-gradient-to-b from-brand-50/80 via-white to-white pointer-events-none" />
-        <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-brand-200/40 blur-3xl pointer-events-none" />
-        <div className="absolute top-40 -left-32 w-80 h-80 rounded-full bg-emerald-100 blur-3xl pointer-events-none" />
+      <section className="relative isolate overflow-hidden min-h-[540px] lg:min-h-[620px] flex items-center bg-forest">
+        <img src="/hero-shop.jpg" alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-forest/95 via-forest/80 to-brand-700/45" />
+        <div aria-hidden="true" className="absolute -right-24 top-1/4 h-80 w-80 rounded-full bg-brand-400/20 blur-3xl" />
+        <div aria-hidden="true" className="absolute -left-24 bottom-0 h-72 w-72 rounded-full bg-emerald-300/10 blur-3xl" />
 
-        <div className="relative max-w-7xl mx-auto px-5 pt-20 pb-16 lg:pt-28 lg:pb-24 grid lg:grid-cols-2 gap-14 items-center">
-          <div className="animate-fade-up">
-            <h1 className="text-4xl sm:text-5xl lg:text-[56px] leading-[1.08] font-extrabold tracking-tight mt-5">
-              Run your shop like a <span className="text-brand-600">machine.</span>
-            </h1>
-            <p className="text-lg text-ink-500 mt-5 max-w-xl leading-relaxed">
-              HESABU HELA is the all-in-one retail management platform for Kenya — point of sale,
-              inventory, customer credit, suppliers, expenses and real-time reports, in one dashboard.
-            </p>
-            <div className="flex flex-wrap gap-3 mt-8">
-              <button onClick={() => navigate('/signup')} className="inline-flex items-center gap-2 px-6 py-3.5 bg-brand-600 text-white font-bold rounded-xl shadow-lift hover:bg-brand-700 transition text-[15px]">
-                Start your 30-day free trial <ArrowRight size={17} />
-              </button>
-              <a href="#features" className="inline-flex items-center gap-2 px-6 py-3.5 bg-white border border-ink-200 font-semibold rounded-xl hover:border-ink-300 hover:shadow-sm transition text-[15px]">
-                See features
-              </a>
-            </div>
-            <div className="flex items-center gap-5 mt-9 text-[13px] text-ink-500">
-              <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-600" /> No credit card required</span>
-              <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-600" /> Setup in minutes</span>
-              <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-600" /> Cancel anytime</span>
-            </div>
+        <div className="relative w-full max-w-7xl mx-auto px-5 py-24 lg:py-28 text-center">
+          <h1 className="text-4xl sm:text-5xl lg:text-[60px] leading-[1.08] font-extrabold tracking-tight text-white">
+            Run your shop like a machine.
+          </h1>
+          <p className="text-lg text-white/80 mt-5 max-w-2xl mx-auto leading-relaxed">
+            HESABU HELA brings sales, inventory, customer credit, purchases, expenses and reports together in one retail workspace.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3 mt-8">
+            <button onClick={() => navigate('/signup')} className="inline-flex items-center gap-2 px-7 py-3.5 bg-brand-500 text-white font-bold rounded-full shadow-lift hover:bg-brand-600 transition text-[15px]">
+              Start your 30-day free trial <ArrowRight size={17} />
+            </button>
+            <a href="#pricing" className="inline-flex items-center gap-2 px-7 py-3.5 bg-white text-forest font-bold rounded-full hover:shadow-lift transition text-[15px]">
+              View pricing
+            </a>
           </div>
-
-          {/* Hero product mock */}
-          <div className="relative animate-pop-in hidden lg:block">
-            <div className="rounded-2xl border border-border bg-white shadow-pop overflow-hidden">
-              <div className="flex items-center gap-1.5 px-4 h-9 border-b border-border bg-ink-50">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-400" /><span className="w-2.5 h-2.5 rounded-full bg-amber-400" /><span className="w-2.5 h-2.5 rounded-full bg-brand-400" />
-                <span className="ml-3 text-[11px] text-ink-400 font-medium">app.hesabuhela.co.ke/app</span>
-              </div>
-              <div className="grid grid-cols-[130px_1fr] min-h-[340px]">
-                <div className="bg-sidebar p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 mb-3">
-                    <div className="w-5 h-5 rounded bg-gradient-to-br from-brand-400 to-brand-600" />
-                    <span className="text-[10px] font-bold text-white">HESABU HELA</span>
-                  </div>
-                  {['Overview', 'Point of Sale', 'Products', 'Inventory', 'Sales', 'Customers', 'Reports'].map((l, i) => (
-                    <div key={l} className={`text-[9px] px-2 py-1.5 rounded-md ${i === 0 ? 'bg-brand-500/15 text-brand-300 font-semibold' : 'text-white/50'}`}>{l}</div>
-                  ))}
-                </div>
-                <div className="p-4 bg-[#f9fafb]">
-                  <div className="grid grid-cols-3 gap-2.5 mb-3">
-                    {(stats
-                      ? [['Today sales', `KES ${fmtCompact(stats.todaySales)}`], ['Revenue 30d', `KES ${fmtCompact(stats.sales30d)}`], ['Low stock', `${stats.lowStock} item${stats.lowStock === 1 ? '' : 's'}`]]
-                      : [['Today sales', '—'], ['Revenue 30d', '—'], ['Low stock', '—']]
-                    ).map(([l, v]) => (
-                      <div key={l} className="bg-white border border-border rounded-lg p-2.5 shadow-card">
-                        <p className="text-[8px] text-ink-500">{l}</p>
-                        <p className="text-[13px] font-bold mt-0.5">{v}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="bg-white border border-border rounded-lg p-3 shadow-card h-36 flex items-end gap-1.5">
-                    {[35, 55, 42, 70, 58, 88, 64, 92, 76, 96, 82, 100].map((h, i) => (
-                      <div key={i} className="flex-1 rounded-t bg-gradient-to-t from-brand-500 to-brand-300" style={{ height: `${h}%` }} />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-            {stats && stats.latestSale != null && (
-              <div className="absolute -bottom-5 -left-5 bg-white border border-border rounded-xl shadow-pop p-3 flex items-center gap-2.5 animate-fade-up" style={{ animationDelay: '0.3s' }}>
-                <div className="w-9 h-9 rounded-full bg-brand-100 text-brand-700 flex items-center"><Check size={17} /></div>
-                <div><p className="text-[12px] font-bold leading-tight">Sale completed</p><p className="text-[10px] text-ink-500">KES {stats.latestSale.toLocaleString()}</p></div>
-              </div>
-            )}
+          <div className="flex flex-wrap items-center justify-center gap-5 mt-9 text-[13px] text-white/75">
+            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> No credit card required</span>
+            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> Setup in minutes</span>
+            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> Cancel anytime</span>
           </div>
         </div>
       </section>
 
       {/* ── Social proof strip ── */}
-      <section className="border-y border-border bg-ink-50/60">
-        <div className="max-w-7xl mx-auto px-5 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
-          {stats ? [
-            [stats.businesses.toLocaleString(), 'active shops'],
-            [`KES ${fmtCompact(stats.sales30d)}`, 'processed in 30 days'],
-            [stats.branches.toLocaleString(), 'branches running'],
-            [stats.products.toLocaleString(), 'products tracked'],
-          ].map(([v, l]) => (
-            <div key={l}>
-              <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink-900">{v}</p>
-              <p className="text-[13px] text-ink-500 mt-1">{l}</p>
+      {!statsUnavailable && (
+        <section className="border-y border-border bg-ink-50/60" aria-label="Live platform activity">
+          <div className="max-w-7xl mx-auto px-5 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+            {statsLoading ? Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} aria-hidden="true">
+                <div className="h-8 w-24 mx-auto bg-ink-100 rounded animate-pulse" />
+                <div className="h-3.5 w-28 mx-auto bg-ink-100 rounded mt-2 animate-pulse" />
+              </div>
+            )) : stats && [
+              [stats.businesses.toLocaleString(), 'businesses'],
+              [`KES ${fmtCompact(stats.sales30d)}`, 'processed in 30 days'],
+              [stats.branches.toLocaleString(), 'branches'],
+              [stats.products.toLocaleString(), 'products tracked'],
+            ].map(([value, label]) => (
+              <div key={label}>
+                <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink-900">{value}</p>
+                <p className="text-[13px] text-ink-500 mt-1">{label}</p>
+              </div>
+            ))}
+          </div>
+          </section>
+      )}
+
+      {/* ── About ── */}
+      <section id="about" className="max-w-7xl mx-auto px-5 py-20 lg:py-28">
+        <div className="grid lg:grid-cols-2 gap-10 lg:gap-14 items-center">
+          <div className="relative">
+            <img src="/about-shop.jpg" alt="A shop owner reviewing products in a retail store" className="aspect-[4/3] w-full rounded-2xl object-cover shadow-lift" />
+            <div className="absolute -bottom-5 right-3 sm:right-6 rounded-xl border border-border bg-white px-4 py-3 shadow-pop">
+              <p className="text-[12px] font-bold text-ink-900">Sales · stock · customer credit</p>
+              <p className="mt-1 text-[10px] text-ink-500">The everyday tools in one workspace</p>
             </div>
-          )) : Array.from({ length: 4 }).map((_, i) => (
-            <div key={i}>
-              <div className="h-8 w-24 mx-auto bg-ink-100 rounded animate-pulse" />
-              <div className="h-3.5 w-28 mx-auto bg-ink-100 rounded mt-2 animate-pulse" />
+          </div>
+          <div>
+            <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">About HESABU HELA</p>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">
+              A clearer view of your shop, every day.
+            </h2>
+            <div className="h-px w-16 bg-brand-600 mt-5" />
+            <div className="mt-5 space-y-4 text-[15px] text-ink-600 leading-relaxed">
+              <p>
+                Keep the daily work of a retail business in one place: ring up sales, track stock, manage customer balances and review expenses.
+              </p>
+              <p>
+                Start with the tools you need today, then use sales and inventory reports to make the next decision with more confidence.
+              </p>
             </div>
-          ))}
+            <div className="flex flex-wrap gap-3 mt-7">
+              <a href="mailto:biz@kinyua.co.ke" className="inline-flex items-center gap-2 px-6 py-3 bg-brand-600 text-white font-bold rounded-full hover:bg-brand-700 transition text-sm">
+                Contact us
+              </a>
+              <a href="#features" className="inline-flex items-center gap-2 px-6 py-3 border border-ink-200 font-semibold rounded-full hover:border-ink-300 hover:bg-ink-50 transition text-sm">
+                Explore features
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Values ── */}
+      <section className="bg-ink-50 border-y border-border">
+        <div className="max-w-7xl mx-auto px-5 py-20 lg:py-24">
+          <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">Made for everyday retail</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">The essentials, working together</h2>
+          <div className="h-px w-16 bg-brand-600 mt-5" />
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-12">
+            {[
+              { icon: ShoppingCart, title: 'Serve customers', desc: 'Record sales, apply discounts and capture cash, card, M-Pesa or credit payments at checkout.' },
+              { icon: Boxes, title: 'Keep stock visible', desc: 'Review product quantities and recorded stock movements as your business operates.' },
+              { icon: BarChart3, title: 'See the bigger picture', desc: 'Bring sales, expenses and inventory reporting together to help guide your next step.' },
+            ].map((value) => (
+              <div key={value.title} className="bg-white border border-border rounded-2xl p-6 hover:shadow-lift transition">
+                <div className="w-11 h-11 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center"><value.icon size={20} /></div>
+                <h3 className="font-bold text-ink-900 mt-4">{value.title}</h3>
+                <p className="text-sm text-ink-500 mt-2 leading-relaxed">{value.desc}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -263,9 +303,9 @@ export function LandingPage() {
           </div>
           <div className="grid md:grid-cols-3 gap-8 mt-14">
             {[
-              { n: '1', t: 'Add your products', d: 'Import your catalogue or type products in. Set prices, stock levels and barcodes — the system generates SKUs for you.', icon: Boxes },
+              { n: '1', t: 'Add your products', d: 'Create products, set prices and stock levels, and add barcodes for items you scan at checkout.', icon: Boxes },
               { n: '2', t: 'Record opening stock', d: 'Use stock adjustments to enter what you already have on the shelves. Every movement is ledgered from day one.', icon: ShieldCheck },
-              { n: '3', t: 'Start selling', d: 'Open the Point of Sale, scan or tap products, take Cash, M-Pesa or credit. Receipts print instantly.', icon: ShoppingCart },
+              { n: '3', t: 'Start selling', d: 'Open the Point of Sale, add items, record cash, card, M-Pesa or credit payments, and provide a receipt.', icon: ShoppingCart },
             ].map((s) => (
               <div key={s.n} className="relative bg-white/5 border border-white/10 rounded-2xl p-7 backdrop-blur">
                 <span className="absolute -top-4 left-7 w-9 h-9 rounded-full bg-brand-500 text-white font-extrabold flex items-center justify-center shadow-lift text-sm">{s.n}</span>
@@ -367,7 +407,7 @@ export function LandingPage() {
           <div className="absolute -bottom-20 -left-10 w-72 h-72 rounded-full bg-brand-400/20 blur-3xl" />
           <div className="relative">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Ready to own every number?</h2>
-            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Join Kenyan retailers running smarter with HESABU HELA. Free for 30 days — no card, no commitment.</p>
+            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Bring your retail operations together with HESABU HELA. Start with a 30-day free trial — no card required.</p>
             <button onClick={() => navigate('/signup')} className="mt-8 inline-flex items-center gap-2 px-8 py-4 bg-white text-brand-700 font-extrabold rounded-xl shadow-lift hover:shadow-pop transition text-[15px]">
               Open HESABU HELA <ArrowRight size={18} />
             </button>

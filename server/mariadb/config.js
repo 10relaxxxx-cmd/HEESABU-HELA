@@ -9,6 +9,9 @@ function requiredValue(env, key) {
 export function getMariaDbConfig(env = process.env) {
   const host = requiredValue(env, 'MYSQL_HOST')
   const database = requiredValue(env, 'MYSQL_DATABASE')
+  if (database.toLowerCase() === 'silverbo_vickadmin') {
+    throw new Error('The portfolio database is not an allowed MariaDB target')
+  }
   const user = requiredValue(env, 'MYSQL_USER')
   const password = requiredValue(env, 'MYSQL_PASSWORD')
 
@@ -19,6 +22,14 @@ export function getMariaDbConfig(env = process.env) {
   const port = Number(portValue)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('MYSQL_PORT must be an integer between 1 and 65535')
+  }
+  if (String(env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
+    if (database !== 'silverbo_hesabuhela' || user !== 'silverbo_hesabuhela') {
+      throw new Error('Production MariaDB configuration must use the approved database and application user')
+    }
+    if (host !== 'localhost' || port !== 3306) {
+      throw new Error('Production MariaDB configuration requires localhost on port 3306')
+    }
   }
 
   const sslValue = String(env.MYSQL_SSL ?? 'false').trim().toLowerCase()
@@ -37,8 +48,9 @@ export function getMariaDbConfig(env = process.env) {
     queueLimit: 0,
     multipleStatements: false,
     timezone: 'Z',
+    dateStrings: true,
     supportBigNumbers: true,
-    bigNumberStrings: true,
+    bigNumberStrings: false,
     decimalNumbers: false,
     ssl: sslValue === 'true' ? { rejectUnauthorized: true } : false,
   }

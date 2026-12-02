@@ -224,22 +224,56 @@ test('payment completion rolls back if subscription activation fails', async () 
   }
 })
 
-test('production refuses simulated payment activation (501 without Daraja config)', async () => {
+test('production disables M-Pesa initiation and callbacks even with sandbox credentials', async () => {
   const owner = await register(base, { businessName: 'Prod Gate Mart' })
   const before = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
   const prevEnv = process.env.NODE_ENV
+  const keys = [
+    'DARAJA_ENV',
+    'DARAJA_CONSUMER_KEY',
+    'DARAJA_CONSUMER_SECRET',
+    'DARAJA_SHORTCODE',
+    'DARAJA_PASSKEY',
+    'DARAJA_CALLBACK_URL',
+    'DARAJA_CALLBACK_SECRET',
+  ]
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  const previousFetch = globalThis.fetch
+  let providerRequests = 0
+  Object.assign(process.env, {
+    DARAJA_ENV: 'sandbox',
+    DARAJA_CONSUMER_KEY: 'test-sandbox-consumer-key',
+    DARAJA_CONSUMER_SECRET: 'test-sandbox-consumer-secret',
+    DARAJA_SHORTCODE: '174379',
+    DARAJA_PASSKEY: 'test-sandbox-passkey',
+    DARAJA_CALLBACK_URL: 'https://api.example.test/api/subscription/mpesa/callback',
+    DARAJA_CALLBACK_SECRET: 'test-callback-secret-0123456789abcdef',
+  })
+  globalThis.fetch = (input, init) => {
+    if (new URL(input, base).origin !== new URL(base).origin) providerRequests++
+    return previousFetch(input, init)
+  }
   process.env.NODE_ENV = 'production'
   try {
     const pay = await api(base, 'POST', '/api/subscription/pay', {
       token: owner.token,
       body: { planId: before.plan.id, phoneNumber: '0712345678', paymentSuccess: true, success: true },
     })
-    assert.equal(pay.status, 501, 'simulated activation must be unreachable in production')
-    assert.match(pay.data.error, /not configured/i)
+    assert.equal(pay.status, 503)
+    assert.match(pay.data.error, /temporarily unavailable/i)
+    const callback = await api(base, 'POST', '/api/subscription/mpesa/callback?secret=test-callback-secret-0123456789abcdef', {
+      body: stkCallback('unknown-checkout', { amount: before.plan.monthly_price_kes }),
+    })
+    assert.equal(callback.status, 503)
+    assert.equal(providerRequests, 0)
   } finally {
     process.env.NODE_ENV = prevEnv
+    globalThis.fetch = previousFetch
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
   }
-  // Nothing was created/activated
   const after = (await api(base, 'GET', '/api/subscription', { token: owner.token })).data
   assert.equal(after.subscription.status, 'trial')
   assert.equal(after.payments.length, 0)
@@ -785,15 +819,13 @@ test('concurrent verified callbacks complete one payment only once', async () =>
   }
 })
 
-test('subscription UI polls the returned payment ID and labels simulator and final states accurately', () => {
+test('subscription UI clearly disables automatic M-Pesa payments for launch', () => {
   const page = fs.readFileSync(new URL('../src/pages/SubscriptionPage.tsx', import.meta.url), 'utf8')
   const authPage = fs.readFileSync(new URL('../src/pages/AuthPages.tsx', import.meta.url), 'utf8')
   const landingPage = fs.readFileSync(new URL('../src/pages/LandingPage.tsx', import.meta.url), 'utf8')
-  assert.match(page, /\/subscription\/payments\/\$\{started\.paymentId\}/)
-  assert.match(page, /Development simulator only: no real STK request or M-Pesa charge was made/)
-  assert.match(page, /Payment confirmed by the server/)
-  assert.match(page, /Payment failed\. The subscription was not activated\./)
-  assert.match(page, /Payment status is temporarily unavailable/)
+  assert.match(page, /Automatic M-Pesa subscription payments are temporarily unavailable/)
+  assert.match(page, /M-Pesa payments temporarily unavailable/)
+  assert.doesNotMatch(page, /api\.post[^(]*\('\/subscription\/pay'/)
   assert.doesNotMatch(authPage, /Daraja 2\.0 Live|Instant settlements/)
   assert.doesNotMatch(landingPage, /M-Pesa billing built in|Subscription payments use Safaricom Daraja STK Push/)
 })

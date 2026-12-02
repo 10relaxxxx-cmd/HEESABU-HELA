@@ -10,7 +10,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertActiveDatabaseProvider, resolveDatabaseProvider } from './db-provider.js'
 
-assertActiveDatabaseProvider(resolveDatabaseProvider())
+const activeProvider = resolveDatabaseProvider()
+assertActiveDatabaseProvider(activeProvider)
+if (activeProvider !== 'sqlite') {
+  throw new Error('server/db.js is SQLite-only and cannot be loaded with DB_PROVIDER=mariadb.')
+}
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataDir = path.join(__dirname, '..', 'data')
 fs.mkdirSync(dataDir, { recursive: true })

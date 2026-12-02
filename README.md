@@ -4,7 +4,7 @@ A fullstack retail management platform for the Kenyan market.
 
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS (in `src/`)
 - **Backend:** Node.js + Express REST API (in `server/`)
-- **Database:** SQLite via better-sqlite3 (`data/hesabuhela.db`, auto-created on first run)
+- **Database:** SQLite via better-sqlite3 for local development/recovery; MariaDB via `mysql2/promise` for converted production authentication paths.
 
 ## Quick start
 
@@ -14,16 +14,25 @@ npm run server   # API on http://localhost:3001
 npm run dev      # frontend on http://localhost:5173 (proxies /api to the backend)
 ```
 
-The Express script uses Node's native optional `.env` loader (Node 22.9+).
+Use Node.js 22.12 or later for the current Vite toolchain and the Express
+script's native optional `.env` loader.
 Copy `.env.example` to `.env` for local server configuration; `.env` is ignored
 by Git. Keep Daraja credentials in this server-only file or a deployment secret
 manager, never in `VITE_*` variables.
 
 On first run the backend seeds a demo business (**Nakuru Mart Ltd**) with products,
 stock, customers, suppliers, expenses and a week of sales history so every module
-is demonstrable. Delete `data/hesabuhela.db` to reset.
+is demonstrable. For isolated development, set `DB_PATH` to a new disposable
+file; do not delete or replace an active SQLite database or its WAL/SHM files.
 
-For production, build the frontend and let the API serve it:
+The MariaDB runtime and business API conversion are implemented, and production
+requires MariaDB rather than falling back to SQLite. However, the application
+has not been verified against a real MariaDB 10.11.19 engine or deployed to
+HostPinnacle. Production initialization remains a separate, explicitly
+approved operation; do not treat mocked tests or a successful build as
+real-engine verification.
+
+For local development only, build the frontend and let the API serve it:
 
 ```bash
 npm run build && npm run server   # API serves dist/ on port 3001
@@ -42,29 +51,37 @@ npm run build && npm run server   # API serves dist/ on port 3001
   blocked unless the business explicitly allows it.
 - **Idempotent checkout:** every sale carries an `idempotency_key`; retries
   return the original sale instead of double-charging stock.
-- **M-Pesa:** the Express API supports a development-only simulator and a
-  mocked/sandbox Daraja foundation. The current STK request is PayBill-oriented
-  and only accepts sandbox shortcode `174379`; it is not the approved Buy Goods
-  integration for Till `3628028`. The simulator is not a real M-Pesa payment.
-  Production Daraja configuration remains explicitly refused; payment status is
-  polled by the exact server-issued payment ID and success requires server-side
-  verification. Uncertain STK initiation outcomes stay pending to avoid unsafe
-  retries. There is no automatic background reconciliation: the existing STK
-  query result does not provide enough verified payment details to safely
-  complete an uncorrelated or callback-less payment.
+- **M-Pesa:** automatic subscription payment initiation and callbacks are
+  disabled in production, including when sandbox credentials are configured.
+  The subscription UI communicates that payments are unavailable. A
+  development-only simulator and mocked/sandbox Daraja foundation remain in
+  local test paths; neither is a real payment. The existing STK integration is
+  PayBill-oriented and not the approved Buy Goods integration for Till `3628028`.
 
 ## Database
 
-The active SQLite schema is created by `server/db.js` (29 application tables
-and four migration-marker tables). SQLite remains the only active application
-database. The separate Neon-compatible schema in `server/postgres/` has 25
-application tables and is not full parity; its versioned migrations are
-explicitly invoked and never run by the SQLite server. MariaDB 10.11 support is
-preparation-only: `mysql2` is a development dependency, its pool is opt-in, and
-the application rejects `DB_PROVIDER=mariadb`. See
+The SQLite schema is created by `server/db.js` for local development and
+recovery only; production startup rejects SQLite. `DB_PROVIDER=mariadb` loads
+the async MariaDB pool without importing or opening SQLite. Authentication,
+session, registration, bootstrap, plan, subscription-read, and business API
+operations use MariaDB; any unhandled API operation fails closed with HTTP 503.
+The separate Neon-compatible schema in `server/postgres/` remains
+preparation-only.
+`mysql2` is used by the runtime and explicit migration CLI; application startup
+never runs migrations. The MariaDB business APIs are implemented, but have not
+been validated against a MariaDB engine. The guarded CLI requires explicit
+production confirmation, exact database identity, MariaDB 10.11.19, and is
+pinned through migration 007. Production migration and deployment remain
+blocked pending isolated engine validation. Migrations 004 and 006 provision
+subscription plans and email-OTP persistence for fresh registration;
+migration 007 adds Google identity and OAuth state storage. Email verification
+uses the configured server-side SMTP mailbox. Google OAuth uses verified
+Google ID tokens and is unavailable until its protected server settings and
+Google Cloud Console callback are configured. See
 [MariaDB-Migration-Plan.md](./MariaDB-Migration-Plan.md) before any future
-migration work. Plans are seeded from the database — prices are never hardcoded
-in the frontend.
+migration work and [MariaDB-Operations.md](./MariaDB-Operations.md) for
+hosting, backup, and rollback prerequisites. Plans are seeded from the
+database — prices are never hardcoded in the frontend.
 SQLite applies a versioned payment-integrity migration that uniquely indexes
 non-empty M-Pesa checkout IDs, merchant request IDs, and receipts. If legacy
 duplicates exist, startup stops that migration and reports only the conflicting
@@ -167,7 +184,7 @@ payment row IDs; it never deletes or merges payment history.
 - [x] Automated API tests — `npm test` (node:test, 14 specs: isolation, roles, checkout idempotency, inventory atomicity, credit repayment, callback replay, trial expiry, production pay gate)
 - [x] Browser E2E — `node e2e-checklist.mjs` (signup → POS → branches → transfers → reports → subscription → sign-out → 401 guard → sign-in)
 - [ ] Storage buckets for product images / receipts / logos
-- [ ] Email notifications (Resend/SendGrid)
+- [ ] Email notifications (SMTP)
 - [ ] Deployment + custom domain hesabuhela.co.ke
 - [ ] Rate limiting on sensitive endpoints
 
@@ -200,16 +217,20 @@ payment row IDs; it never deletes or merges payment history.
 |---|---|---|
 | `PORT` | `3001` | API port |
 | `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
+| `DB_PROVIDER` | `sqlite` | `sqlite` for local development/recovery; production must use MariaDB |
+| `CORS_ORIGINS` | local Vite origins in development | Comma-separated exact browser origins; production requires HTTPS origins |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
 | `MPESA_SIM_DELAY_MS` | `2500` | Development-only simulator delay; it does not send or settle a real M-Pesa payment |
 | `DARAJA_ENV` | unset | Supported values are `sandbox` and `production`; `production` is intentionally rejected. Leave unset when credentials are absent |
 | `DARAJA_CONSUMER_KEY`, `DARAJA_CONSUMER_SECRET`, `DARAJA_SHORTCODE`, `DARAJA_PASSKEY`, `DARAJA_CALLBACK_URL`, `DARAJA_CALLBACK_SECRET` | unset (shortcode example: `174379`) | Server-only Daraja configuration. The current sandbox foundation is PayBill-oriented, not Buy Goods for Till `3628028`; production payments remain disabled |
-| `RESEND_API_KEY` | unset | Resend API key used to deliver support tickets |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset/example only | Authenticated SMTP settings; `SMTP_PASS` is a protected secret and must not be committed |
 | `SUPPORT_EMAIL` | unset | Inbox that receives submitted support tickets |
-| `SUPPORT_FROM_EMAIL` | unset | Verified sender address for ticket emails |
-| `AUTH_PROVIDER` | `sqlite` | Only supported value; server startup rejects all other providers |
+| `EMAIL_OTP_SECRET` | unset | Server-only HMAC secret for email verification OTPs; required for MariaDB |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | unset | Optional server-only Google OAuth 2.0 configuration; callback must be registered in Google Cloud Console |
+| `AUTH_PROVIDER` | `express` | Express is the sole supported authentication provider |
 | `DATABASE_URL` | unset | Server-only Neon/PostgreSQL URL used only by the explicit migration runner; SQLite startup ignores it |
 | `POSTGRES_POOL_MAX` | `5` | Maximum PostgreSQL pool size for the standalone migration/readiness tools (1–20) |
+| `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_SSL` | unset/example only | MariaDB runtime and guarded migration CLI configuration; no credentials are committed |
 
 The Daraja callback secret is currently carried as a query parameter. Express
 error logging redacts query parameters whose names contain `secret`, and no
@@ -237,9 +258,9 @@ and callback secrets empty and never put them in the frontend. The Neon
 migration foundation does not initiate STK Push requests or contact Safaricom.
 
 Support tickets can be submitted and tracked any time from **24/7 Support** in
-the app. Tickets are persisted in SQLite before Resend is attempted, so missing
-or failed email configuration does not lose a ticket. Configure all three
-support variables above with a verified sender address to deliver notifications.
+the app. Tickets are persisted before SMTP is attempted, so missing or failed
+email configuration does not lose a ticket. Configure the SMTP settings and
+`SUPPORT_EMAIL` to deliver notifications.
 
 ## Testing
 

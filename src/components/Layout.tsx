@@ -162,7 +162,7 @@ export function AppLayout() {
                   <div className="h-full bg-brand-400 rounded-full" style={{ width: `${trialPct}%` }} />
                 </div>
               )}
-              <p className="text-[11px] text-white/45 mt-2">{restricted ? 'Expired — renew to restore access' : 'Manage billing & M-Pesa payments'}</p>
+              <p className="text-[11px] text-white/45 mt-2">{restricted ? 'Expired — contact support for subscription assistance' : 'Manage plan and subscription status'}</p>
             </button>
           </div>
         )}

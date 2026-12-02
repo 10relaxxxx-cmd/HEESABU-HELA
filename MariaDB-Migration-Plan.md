@@ -1,33 +1,200 @@
-# HESABU HELA — MariaDB Migration Plan (Phase B1)
+# HESABU HELA — MariaDB Migration Plan (Historical Phases)
 
 ## Status and scope
 
-This is a preparation document, not a cutover plan. SQLite through
-`better-sqlite3` remains the only active application database and Express
-remains the active authentication provider. `DB_PROVIDER=sqlite` is the
-required active setting. The application rejects `DB_PROVIDER=mariadb`; the
-MariaDB pool in `server/mariadb/` is an explicit, unused foundation and is not
-imported by server startup.
+This document includes historical implementation notes from earlier phases.
+For current operational status, use [MariaDB-Operations.md](./MariaDB-Operations.md).
+The latest implementation uses SQLite only for local development/recovery,
+MariaDB for the explicitly selected production API provider, and Express as
+the sole authentication provider. Business API routes have been converted;
+email OTP is required for production MariaDB registration. Migration 006 adds
+OTP persistence. Financial mutations use fixed-point DECIMAL(38,12)
+arithmetic with half-away-from-zero rounding at scale 12.
 
-Phase B1 does not create a MariaDB schema, connect to HostPinnacle, migrate
-records, replace SQLite queries, or change API behavior. The user-provided
-HostPinnacle target (MariaDB 10.11.19, InnoDB, `localhost:3306`) has not been
-independently verified. `mysql2` is intentionally a development dependency in
-this phase; move it to runtime dependencies only in an approved phase that
-actually activates a MariaDB adapter.
+The owner reports HostPinnacle MariaDB 10.11.19 and an empty
+`silverbo_hesabuhela` database. No connection or migration was performed here;
+actual engine compatibility remains unverified. Older statements in this file
+that report disposable-engine testing or say business APIs remain unconverted
+are historical claims and are not current verification evidence.
+
+## Phase B2 schema implementation status
+
+Phase B2 adds a dormant MariaDB initial schema at
+`server/mariadb/migrations/001_initial_schema.sql` for the 33 application and
+SQLite migration-marker tables declared in the current `server/db.js`, plus a
+MariaDB-only `schema_migrations` control table. All tables specify InnoDB and
+utf8mb4. The explicit runner in `server/mariadb/migrate.js` checks migration
+checksums, obtains an advisory lock, rejects a non-empty initial target, and
+can resume the idempotent initial DDL after a partial MariaDB DDL failure.
+An earlier draft reported disposable-engine execution and recovery checks, but
+the available Task 3 verification did not find an engine and did not verify
+those claims. Treat all migrations as unverified against a real engine unless
+independently reproduced on a disposable MariaDB 10.11.19 instance.
+The runner is not imported by application startup and does not select a
+provider.
+
+The checked-in SQLite schema declares 33 tables. A fresh read-only inspection
+of the configured local `data/hesabuhela.db` found 32 tables: the
+`payment_integrity_migrations` marker table is absent, and no extra tables
+were present. Twenty-four tables contain rows. `integrity_check` returned
+`ok`, `foreign_key_check` returned zero violations, and no triggers were
+present. The three existing migration-marker tables each record version 1.
+The database, WAL, and SHM file sizes and modification times were unchanged
+after inspection. This is a local read-only inventory, not authorization to
+repair or migrate that database. Resolve the missing marker through the
+approved SQLite migration process before any future import; do not infer that
+the source schema matches the checked-in schema.
+
+There is no independently verified MariaDB client, server executable, or
+service available in the current environment. The new additive
+`002_tenant_integrity.sql` migration,
+including triggers, composite foreign keys, `SET NULL` behavior, and its
+restart path, has only static and fake-pool test coverage here. Execute it on a
+fresh disposable MariaDB 10.11 instance before treating it as engine-verified.
+
+Schema monetary and quantity columns currently use provisional
+`DECIMAL(38,12)` and tax rates use provisional `DECIMAL(18,10)`. These are
+capacity choices for schema preparation, not approved business precision or
+rounding rules. Converting existing SQLite `REAL` values or using these
+columns in application calculations is blocked until historical values are
+profiled and precision/rounding behavior is explicitly approved. No
+application query replacement or data conversion is included.
+
+Migration 002 adds same-business composite foreign keys for sales, purchases,
+their line items, expenses, and branch stock. Nullable `SET NULL` relationships
+use nullable tenant-discriminator columns so deleting a referenced row can
+null the relationship without nulling the owning `business_id`. Triggers
+populate those internal columns for the current insert shapes. The migration
+preflights cross-business/orphan relationships and padded or blank M-Pesa
+identifiers, reporting only row IDs and blocking before its migration record
+or DDL is written. MariaDB DDL auto-commits; run the migration with the
+application stopped and a verified backup, then verify its restart behavior
+and delete actions on MariaDB 10.11 before use.
+
+## Phase B3 profiling and integrity status
+
+The active local SQLite file was inspected in read-only mode with query-only
+enabled. It contains 32 tables, not 33: `payment_integrity_migrations` is
+missing. Twenty-four tables contain rows; payment transactions, purchases,
+purchase items, customer payments/allocations, inventory transfers, and
+support tickets/events are empty. No extra tables or triggers were found.
+SQLite integrity check returned `ok` and its foreign-key check returned zero
+violations. These current findings supersede the earlier 33-table/20-populated
+table note in the B3 request. The active database and sidecars were not
+modified. No production-database identity was established; treat these as
+local development data only.
+
+The observed real-valued tax and sale data demonstrates binary-float leakage
+(for example, tax values with artifacts below the business scale). The
+current `DECIMAL(38,12)` and `DECIMAL(18,10)` definitions are provisional
+capacity choices, not evidence-based business rules. A future Phase B4/B5
+decision must approve the following before calculations or conversion code
+change:
+
+- Currency amounts: candidate `DECIMAL(20,2)` for Kenya-shilling business
+  totals and exact minor-unit handling, subject to the approved maximum
+  business magnitude and overflow policy.
+- Product and inventory quantities: candidate `DECIMAL(20,6)` because the
+  UI and server accept numeric quantities but observed product and movement
+  records are currently whole units. Future units and fractional stock must
+  be approved separately.
+- Tax and percentages: candidate `DECIMAL(9,4)` for stored percentage rates
+  (for example, 16.0000 percent) if four-decimal-rate input is approved;
+  otherwise `DECIMAL(9,2)` may match the current 0.01 UI step.
+
+Rounding policy is not approved yet. The server currently performs sale,
+credit, stock, and tax arithmetic with JavaScript `Number` values and uses
+floating-point tolerances. M-Pesa STK Push separately rounds requested
+amounts with `Math.round(amount)`. These behaviors must remain unchanged
+until an explicit decimal policy, line-allocation policy, and M-Pesa minor
+unit policy are approved.
+
+Timestamp profiling found a mixture of `YYYY-MM-DD HH:MM:SS` SQLite datetime
+strings for defaults and historical records, `YYYY-MM-DD` date strings for
+expenses, and ISO 8601 UTC `Z` strings for sale dates and session/subscription
+expiry fields. UTC normalization is required for future MariaDB conversion;
+date-only fields must remain `DATE`, and DATETIME fields must not be parsed as
+wall time in the Nairobi local zone.
+
+Policy C is implemented in the migration design: future MariaDB application
+validation must reject leading/trailing whitespace and store the exact
+validated identifier. Migration 002 replaces the initial schema's trimming
+generated columns with ordinary nullable normalized columns copied exactly
+from their raw values. It blocks if any historical identifier is padded,
+blank-but-non-null, or otherwise requires reconciliation; it never trims or
+rewrites a provider value. The current SQLite M-Pesa behavior is unchanged.
+
+No migrations have been executed against an engine during the current
+HostPinnacle-preparation task.
+
+## B3.1 and B3.2 implementation status
+
+- Added immutable migration `002_tenant_integrity.sql`; migration 001 remains
+  unchanged. It adds same-business relationships for the requested sales,
+  purchases, items, expenses, and branch-stock references, preserving nullable
+  deletion behavior with internal tenant-discriminator columns and triggers.
+- The MariaDB runner performs bounded row-ID-only integrity preflights before
+  recording or executing migration 2. A mismatch blocks the migration rather
+  than deleting or reassigning records.
+- M-Pesa normalized columns are ordinary columns copied byte-for-byte from
+  validated source values; padded/blank history blocks the migration. The
+  future adapter must reject padded identifiers before writing.
+- Static DDL and fake-pool tests pass, but MariaDB-specific DDL syntax and
+  trigger/FK behavior remain unverified without a disposable 10.11 engine.
+
+## B4 through B7 status and blockers
+
+The MariaDB runtime conversion is implemented. `DB_PROVIDER` defaults to
+SQLite locally and production requires MariaDB. In MariaDB mode,
+`server/index.js` does not import `server/db.js`; it checks the asynchronous
+pool and wires registration, login, logout, session lookup/revocation,
+membership authorization, bootstrap, plans, and subscription reads to MariaDB.
+Unknown API paths are blocked rather than falling back to SQLite.
+`server/seed.js` is loaded only in SQLite mode.
+
+No SQLite-to-MariaDB data importer/reconciliation tool has been implemented;
+SQLite data import is not part of the approved fresh-install plan. No MariaDB
+engine integration test has run for this authentication stage. Financial
+arithmetic uses an explicit fixed-point strategy; owner review of its rounding
+behavior remains required. HostPinnacle connectivity, TLS,
+grants, pool limits, backups, restore, deployment, and post-cutover rollback
+remain external or unverified.
+See `MariaDB-Operations.md` for the deployment and operational checklist.
+Migration 003 is an additive tenant-relationship correction for product
+category/supplier links, inventory movement branch/reversal links, payment
+subscription links, session memberships, and support-ticket creators/actors.
+It adds a preflight that runs before the migration record or DDL and reports
+conflicting row IDs. The migration has static and fake-runner coverage only;
+its MariaDB 10.11 ALTER, trigger, and FK behavior remains unverified. The
+production migration CLI is now pinned to the exact migration set 001–007
+and verifies the exact approved database and MariaDB 10.11.19 identity before
+schema changes. Migration 004 provisions the four subscription plans required
+by fresh registration, using an idempotent insert that does not overwrite
+existing plan edits. Migration 005 gives `branch_stock.quantity` the decimal
+precision already used by product quantities and inventory movements. None of
+the migrations has been tested on an actual MariaDB engine; do not run the CLI
+against HostPinnacle until isolated 10.11.19 engine validation passes.
+
+The asynchronous MariaDB business router now handles the existing business
+API routes; legacy SQLite route implementations remain in the source but are
+behind the MariaDB router and fail-closed API gate. Mocked route tests cover
+selected tenant, role, transaction, sales and inventory cases, but do not
+establish MariaDB engine compatibility. Production rejects SQLite and fails
+closed if MariaDB configuration or connectivity is invalid. Fresh
+registration and business operations still await real-engine verification.
 
 ## Current database and authentication architecture
 
 - `server/db.js` opens `data/hesabuhela.db` (or the explicit test-only
   `DB_PATH`), enables SQLite WAL and foreign keys, creates the schema, and
   applies startup migrations.
-- `server/index.js` and `server/seed.js` execute SQLite-specific SQL directly.
-  The API uses synchronous `better-sqlite3` statements and transaction
-  callbacks; core financial and inventory writes are currently server-side
-  transactions.
-- Authentication is Express-managed and SQLite-backed. Password hashes and
-  hashed bearer-session tokens are persisted by the application; there is no
-  MariaDB or PostgreSQL authentication path.
+- `server/index.js` retains SQLite-specific route handlers for the SQLite
+  development provider; in MariaDB mode, the dedicated asynchronous business
+  router handles the business endpoints before the fail-closed gate, and the
+  legacy handlers cannot reach the SQLite helper.
+- Authentication remains Express-managed. In MariaDB mode, passwords use the
+  existing scrypt hash/verification and sessions store SHA-256 token hashes
+  with server-side 30-day expiry and active-membership checks.
 - Direct database coupling is not confined to `server/db.js`: the source has
   database calls in `server/index.js` and `server/seed.js`, as well as schema,
   migration, and test code. Every query and transaction call site must be
@@ -50,13 +217,16 @@ not coerced to JavaScript numbers by the driver.
 ## Proposed adapter boundary
 
 Do not translate SQLite SQL mechanically or expose a synchronous compatibility
-wrapper around MariaDB. A later refactor should introduce an asynchronous
-repository/service boundary with explicit operations and an async transaction
-context, for example:
+wrapper around MariaDB. The infrastructure layer in
+`server/mariadb/database.js` provides parameterized `select`/`execute`
+operations, an async transaction context, a connectivity check, and pool
+shutdown. It does not provide domain repositories and is not used by Express.
+The application refactor must introduce asynchronous repositories/services
+with explicit operations and an async transaction context, for example:
 
-- `database.withTransaction(async (tx) => ...)`, implemented with a dedicated
+- Repository transaction methods built on the database layer's dedicated
   pooled connection, `beginTransaction`, `commit`, rollback-on-error, and
-  `release` in `finally`.
+  connection release.
 - Repository methods accept validated business identifiers and return typed
   domain records; HTTP handlers should not contain dialect-specific SQL.
 - Keep SQLite as the default adapter until the MariaDB implementation has
@@ -91,11 +261,13 @@ concurrency-safe allocator before multiple writers use InnoDB.
 
 ## SQLite-to-MariaDB table-by-table compatibility
 
-There are 33 tables in the active SQLite schema: 29 application tables and
-four migration-marker tables. The mapping below reflects the current
-`server/db.js` schema, not the separate PostgreSQL schema. Exact varchar
-lengths, decimal scales, collations, and any strengthening of constraints
-require data profiling and explicit review before DDL is written.
+There are 33 tables declared in the current SQLite schema source: 29
+application tables and four migration-marker tables. The mapping below
+reflects `server/db.js`, not the separate PostgreSQL schema; it does not prove
+the on-disk database has no additional tables or drift. The Phase B2 DDL uses
+provisional varchar lengths, decimal scales, collations, and selected
+strengthened constraints. Profile data and explicitly review these choices
+before any import or application use.
 
 Common mapping: SQLite `INTEGER PRIMARY KEY AUTOINCREMENT` becomes a
 MariaDB/InnoDB auto-incrementing integer, with the same signedness and width
@@ -243,8 +415,9 @@ Candidate conversions to assess (not approved schema declarations):
   purchase costs, expenses, and payment allocations: exact fixed-point money,
   likely `DECIMAL(18,2)` only if the product confirms two fractional digits.
 - Product and movement quantities: fixed-point `DECIMAL` with scale based on
-  actual units and historical values; preserve `branch_stock`'s current integer
-  behavior unless separately approved.
+  actual units and historical values. Migration 005 aligns MariaDB branch
+  stock quantities with the existing decimal-capable product and movement
+  quantities; the SQLite recovery schema is unchanged.
 - Tax rates: a dedicated fixed-point percentage/rate scale, not a money scale.
 - `plans.monthly_price_kes` and `payment_transactions.amount_kes`: preserve
   integer KES semantics unless product/payment requirements explicitly change.
@@ -265,8 +438,8 @@ Candidate conversions to assess (not approved schema declarations):
   purchase lifecycle fields, indexes, and recent migrations. Do not reuse the
   25-table PostgreSQL DDL as if it were parity.
 - Refactor all backend database work to an async repository/transaction
-  boundary; move `mysql2` from development to runtime dependencies only when
-  the production application will import it.
+  boundary. `mysql2` is currently a runtime dependency solely for the guarded
+  standalone migration CLI; it is not an application data adapter.
 - Test migration scripts against a sanitized disposable export and rehearse
   reconciliation and restoration. Define a write freeze/cutover window; do not
   dual-write as a shortcut.
@@ -287,7 +460,8 @@ Candidate conversions to assess (not approved schema declarations):
    matching pre-cutover SQLite snapshot. Do not attempt an improvised reverse
    migration of newer records.
 
-No production migration, connection, data export, backup, or deployment was
-performed for Phase B1. Phase B2 should first approve the adapter/schema design
-and implement disposable MariaDB-only tests; it must not activate a live
-provider without a separate explicit approval.
+No HostPinnacle connection, production migration, data export, deployment, or
+cutover was performed. Phase B2.1 validated migration 001 on a disposable
+MariaDB 10.11.19 instance; migrations 002 and 003 and the application adapter
+remain unverified. Do not activate a live provider without a separate explicit
+approval.

@@ -4,9 +4,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { startApp, api, register } from './helpers.mjs'
 
-delete process.env.RESEND_API_KEY
+delete process.env.SMTP_HOST
+delete process.env.SMTP_PORT
+delete process.env.SMTP_SECURE
+delete process.env.SMTP_USER
+delete process.env.SMTP_PASS
+delete process.env.SMTP_FROM
 delete process.env.SUPPORT_EMAIL
-delete process.env.SUPPORT_FROM_EMAIL
 
 const { base, server, dbPath } = await startApp()
 const db = new Database(dbPath)
@@ -87,55 +91,31 @@ test('missing email configuration does not prevent persistence and retries do no
   `).get('same-ticket-key-0001').count, 1)
 })
 
-test('ticket references are unique and failed Resend delivery preserves tickets without duplicate mail', async () => {
-  process.env.RESEND_API_KEY = 'test-api-key'
-  process.env.SUPPORT_EMAIL = 'help@example.com'
-  process.env.SUPPORT_FROM_EMAIL = 'HESABU HELA <support@example.com>'
+test('ticket references are unique and missing SMTP configuration preserves tickets without duplicate delivery', async () => {
   const owner = await register(base)
-  const originalFetch = globalThis.fetch
-  let emailCalls = 0
-  let emailPayload
-  globalThis.fetch = async (input, init) => {
-    if (String(input) !== 'https://api.resend.com/emails') return originalFetch(input, init)
-    emailCalls++
-    emailPayload = JSON.parse(init.body)
-    return new Response('{}', { status: 500 })
-  }
+  const body = ticketBody({ idempotencyKey: 'delivery-failure-key-01' })
+  const first = await api(base, 'POST', '/api/support/tickets', { token: owner.token, body })
+  const retry = await api(base, 'POST', '/api/support/tickets', { token: owner.token, body })
+  const second = await api(base, 'POST', '/api/support/tickets', {
+    token: owner.token,
+    body: ticketBody({ idempotencyKey: 'delivery-failure-key-02' }),
+  })
 
-  try {
-    const body = ticketBody({ idempotencyKey: 'delivery-failure-key-01' })
-    const first = await api(base, 'POST', '/api/support/tickets', { token: owner.token, body })
-    const retry = await api(base, 'POST', '/api/support/tickets', { token: owner.token, body })
-    const second = await api(base, 'POST', '/api/support/tickets', {
-      token: owner.token,
-      body: ticketBody({ idempotencyKey: 'delivery-failure-key-02' }),
-    })
-
-    assert.equal(first.status, 201)
-    assert.equal(first.data.notificationStatus, 'failed')
-    assert.equal(retry.status, 200)
-    assert.equal(retry.data.ticketRef, first.data.ticketRef)
-    assert.equal(second.status, 201)
-    assert.notEqual(second.data.ticketRef, first.data.ticketRef)
-    assert.equal(emailCalls, 2)
-    assert.deepEqual(emailPayload.to, ['help@example.com'])
-    assert.equal(emailPayload.reply_to, 'owner@test.co.ke')
-    assert.match(emailPayload.text, /Test Biz/)
-    assert.equal(db.prepare(`
-      SELECT COUNT(*) AS count FROM support_tickets
-      WHERE idempotency_key IN ('delivery-failure-key-01', 'delivery-failure-key-02')
-    `).get().count, 2)
-    assert.equal(db.prepare(
-      `SELECT COUNT(*) AS count FROM support_tickets
-       WHERE notification_status = 'failed'
-       AND idempotency_key IN ('delivery-failure-key-01', 'delivery-failure-key-02')`
-    ).get().count, 2)
-  } finally {
-    globalThis.fetch = originalFetch
-    delete process.env.RESEND_API_KEY
-    delete process.env.SUPPORT_EMAIL
-    delete process.env.SUPPORT_FROM_EMAIL
-  }
+  assert.equal(first.status, 201)
+  assert.equal(first.data.notificationStatus, 'not_configured')
+  assert.equal(retry.status, 200)
+  assert.equal(retry.data.ticketRef, first.data.ticketRef)
+  assert.equal(second.status, 201)
+  assert.notEqual(second.data.ticketRef, first.data.ticketRef)
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) AS count FROM support_tickets
+    WHERE idempotency_key IN ('delivery-failure-key-01', 'delivery-failure-key-02')
+  `).get().count, 2)
+  assert.equal(db.prepare(
+    `SELECT COUNT(*) AS count FROM support_tickets
+     WHERE notification_status = 'not_configured'
+     AND idempotency_key IN ('delivery-failure-key-01', 'delivery-failure-key-02')`
+  ).get().count, 2)
 })
 
 test('ticket history is authenticated and scoped to the current business', async () => {
@@ -199,53 +179,32 @@ test('business administrators can update statuses and add idempotent responses; 
     body: { status: 'INVALID' },
   })).status, 400)
 
-  process.env.RESEND_API_KEY = 'test-api-key'
-  process.env.SUPPORT_EMAIL = 'help@example.com'
-  process.env.SUPPORT_FROM_EMAIL = 'HESABU HELA <support@example.com>'
-  const originalFetch = globalThis.fetch
-  let emailCalls = 0
-  let emailPayload
-  globalThis.fetch = async (input, init) => {
-    if (String(input) !== 'https://api.resend.com/emails') return originalFetch(input, init)
-    emailCalls++
-    emailPayload = JSON.parse(init.body)
-    return new Response('{}', { status: 200 })
-  }
-  try {
-    const status = await api(base, 'PUT', statusUrl, {
-      token: owner.token,
-      body: { status: 'RESOLVED' },
-    })
-    assert.equal(status.status, 200)
-    assert.equal(status.data.status, 'RESOLVED')
+  const status = await api(base, 'PUT', statusUrl, {
+    token: owner.token,
+    body: { status: 'RESOLVED' },
+  })
+  assert.equal(status.status, 200)
+  assert.equal(status.data.status, 'RESOLVED')
 
-    const replyBody = {
-      message: 'We have reviewed your issue and applied a fix.',
-      idempotencyKey: 'admin-response-key-0001',
-    }
-    const reply = await api(base, 'POST', responseUrl, { token: owner.token, body: replyBody })
-    const duplicate = await api(base, 'POST', responseUrl, { token: owner.token, body: replyBody })
-    assert.equal(reply.status, 201)
-    assert.equal(reply.data.notificationStatus, 'sent')
-    assert.equal(duplicate.status, 200)
-    assert.equal(duplicate.data.duplicate, true)
-    assert.equal(emailCalls, 1)
-    assert.deepEqual(emailPayload.to, ['owner@test.co.ke'])
-
-    const details = await api(base, 'GET', `/api/support/tickets/${ticket.data.ticketRef}`, { token: owner.token })
-    assert.equal(details.data.ticket.status, 'RESOLVED')
-    assert.ok(details.data.ticket.resolvedAt)
-    assert.ok(details.data.events.some((event) => event.eventType === 'status_changed' && event.newStatus === 'RESOLVED'))
-    assert.ok(details.data.events.some((event) => event.eventType === 'response_added' && event.message === replyBody.message))
-    assert.equal(db.prepare(`
-      SELECT COUNT(*) AS count FROM support_ticket_events e
-      JOIN support_tickets t ON t.id = e.ticket_id
-      WHERE e.event_type = 'response_added' AND t.ticket_ref = ?
-    `).get(ticket.data.ticketRef).count, 1)
-  } finally {
-    globalThis.fetch = originalFetch
-    delete process.env.RESEND_API_KEY
-    delete process.env.SUPPORT_EMAIL
-    delete process.env.SUPPORT_FROM_EMAIL
+  const replyBody = {
+    message: 'We have reviewed your issue and applied a fix.',
+    idempotencyKey: 'admin-response-key-0001',
   }
+  const reply = await api(base, 'POST', responseUrl, { token: owner.token, body: replyBody })
+  const duplicate = await api(base, 'POST', responseUrl, { token: owner.token, body: replyBody })
+  assert.equal(reply.status, 201)
+  assert.equal(reply.data.notificationStatus, 'not_configured')
+  assert.equal(duplicate.status, 200)
+  assert.equal(duplicate.data.duplicate, true)
+
+  const details = await api(base, 'GET', `/api/support/tickets/${ticket.data.ticketRef}`, { token: owner.token })
+  assert.equal(details.data.ticket.status, 'RESOLVED')
+  assert.ok(details.data.ticket.resolvedAt)
+  assert.ok(details.data.events.some((event) => event.eventType === 'status_changed' && event.newStatus === 'RESOLVED'))
+  assert.ok(details.data.events.some((event) => event.eventType === 'response_added' && event.message === replyBody.message))
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) AS count FROM support_ticket_events e
+    JOIN support_tickets t ON t.id = e.ticket_id
+    WHERE e.event_type = 'response_added' AND t.ticket_ref = ?
+  `).get(ticket.data.ticketRef).count, 1)
 })

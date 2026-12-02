@@ -1,35 +1,161 @@
-// HESABU HELA API server — Express + SQLite.
+// HESABU HELA API server — Express with provider-specific database access.
 // All financial and inventory operations are transactional and computed
 // server-side. The frontend never dictates totals or stock quantities.
 
 import { AUTH_PROVIDER } from './auth-provider.js'
 import express from 'express'
 import cors from 'cors'
+import { getCorsOrigins, isCorsOriginAllowed } from './cors-config.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
-import { db, getBusiness, businessId, audit, runWithContext } from './db.js'
-import { seedIfEmpty } from './seed.js'
+import { OAuth2Client } from 'google-auth-library'
+import { assertActiveDatabaseProvider, resolveDatabaseProvider } from './db-provider.js'
+import { createOtpEmail, createSmtpMailer, getSmtpConfig } from './email-smtp.js'
+import { createGoogleOAuthService, getGoogleOAuthConfig } from './google-oauth.js'
+import { createMariaDbDatabase } from './mariadb/database.js'
+import { createMariaDbAuth } from './mariadb/auth.js'
+import { createMariaDbBusinessRouter } from './mariadb/business-api.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = process.env.PORT || 3001
+const corsOrigins = getCorsOrigins()
+const DB_PROVIDER = resolveDatabaseProvider()
+const emailDelivery = createSmtpMailer()
+assertActiveDatabaseProvider(DB_PROVIDER)
+
+let db = null
+let getBusiness = () => null
+let businessId = () => null
+let audit = () => { throw new Error('SQLite audit is unavailable for the configured database provider.') }
+let runWithContext = (_context, callback) => callback()
+let mariaDbDatabase = null
+let mariaDbAuth = null
+let googleOAuthConfig = null
+let googleOAuthService = null
+let googleOAuthClient = null
+
+if (DB_PROVIDER === 'sqlite') {
+  const sqliteRuntime = await import('./db.js')
+  db = sqliteRuntime.db
+  getBusiness = sqliteRuntime.getBusiness
+  businessId = sqliteRuntime.businessId
+  audit = sqliteRuntime.audit
+  runWithContext = sqliteRuntime.runWithContext
+  const { seedIfEmpty } = await import('./seed.js')
+  if (AUTH_PROVIDER === 'express') seedIfEmpty()
+} else {
+  assertEmailOtpConfiguration()
+  googleOAuthConfig = getGoogleOAuthConfig(process.env)
+  if (googleOAuthConfig) {
+    googleOAuthClient = new OAuth2Client(
+      googleOAuthConfig.clientId,
+      googleOAuthConfig.clientSecret,
+      googleOAuthConfig.redirectUri
+    )
+  }
+  mariaDbDatabase = createMariaDbDatabase()
+  try {
+    await mariaDbDatabase.check()
+  } catch (error) {
+    try {
+      await mariaDbDatabase.close()
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], 'MariaDB startup failed and the pool could not be closed', {
+        cause: error,
+      })
+    }
+    throw error
+  }
+  mariaDbAuth = createMariaDbAuth(mariaDbDatabase)
+  if (googleOAuthConfig) {
+    googleOAuthService = createGoogleOAuthService({
+      auth: mariaDbAuth,
+      client: googleOAuthClient,
+      config: googleOAuthConfig,
+    })
+  }
+}
 
 function redactSensitiveQueryParams(value) {
   return String(value).replace(/([?&][^=?&#\s]*secret[^=?&#\s]*=)[^&#\s]*/gi, '$1[REDACTED]')
 }
 
-app.use(cors())
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, isCorsOriginAllowed(origin, corsOrigins))
+  },
+  credentials: true,
+}))
 app.use(express.json())
 
-if (AUTH_PROVIDER === 'sqlite') seedIfEmpty()
-
 const PUBLIC_PATHS = new Set([
-  '/api/health', '/api/auth/register', '/api/auth/login', '/api/plans', '/api/stats',
+  '/api/health', '/api/auth/register', '/api/auth/login', '/api/auth/verify-email',
+  '/api/auth/resend-email-otp', '/api/plans', '/api/stats',
+  '/api/auth/google/start', '/api/auth/google/callback', '/api/auth/google/session',
   '/api/subscription/mpesa/callback',
 ])
 const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
+const GOOGLE_STATE_COOKIE = process.env.NODE_ENV === 'production'
+  ? '__Host-hh_google_state'
+  : 'hh_google_state'
+const SESSION_COOKIE = process.env.NODE_ENV === 'production'
+  ? '__Host-hh_session'
+  : 'hh_session'
+
+function googleCookieOptions(maxAge) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge,
+  }
+}
+
+function readCookie(req, name) {
+  const header = req.headers.cookie
+  if (typeof header !== 'string') return null
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=')
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim())
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+function clearCookie(res, name) {
+  res.clearCookie(name, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+  })
+}
+
+function assertEmailOtpConfiguration() {
+  getSmtpConfig(process.env, { required: true })
+  const { EMAIL_OTP_SECRET } = process.env
+  if (typeof EMAIL_OTP_SECRET !== 'string' || EMAIL_OTP_SECRET.trim().length < 32) {
+    throw new Error('MariaDB requires an EMAIL_OTP_SECRET of at least 32 characters.')
+  }
+}
+
+function emailOtpHash(email, code) {
+  return crypto.createHmac('sha256', process.env.EMAIL_OTP_SECRET)
+    .update(`${email}\0${code}`)
+    .digest('hex')
+}
+
+function createEmailOtp() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+}
 
 // ---------- auth ----------
 function hashPassword(password) {
@@ -59,20 +185,36 @@ function bearerToken(req) {
   return h.startsWith('Bearer ') ? h.slice(7) : null
 }
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (PUBLIC_PATHS.has(req.path)) return next()
-  const token = bearerToken(req)
+  const authorizationToken = bearerToken(req)
+  const cookieToken = readCookie(req, SESSION_COOKIE)
+  const token = authorizationToken || cookieToken
   if (!token) return res.status(401).json({ error: 'Authentication required.' })
-  const sess = db.prepare("SELECT * FROM sessions WHERE token_hash = ? AND julianday(expires_at) > julianday('now')")
-    .get(sha256(token))
-  if (!sess) return res.status(401).json({ error: 'Authentication required.' })
-  req.session = sess
-  runWithContext({ businessId: sess.business_id }, next)
+  if (!authorizationToken && cookieToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('Origin')
+    if (!origin || !corsOrigins.has(origin)) {
+      return res.status(403).json({ error: 'Cross-site request denied.' })
+    }
+  }
+  try {
+    const sess = DB_PROVIDER === 'mariadb'
+      ? await mariaDbAuth.findSession(token)
+      : db.prepare("SELECT * FROM sessions WHERE token_hash = ? AND julianday(expires_at) > julianday('now')")
+        .get(sha256(token))
+    if (!sess) return res.status(401).json({ error: 'Authentication required.' })
+    req.session = sess
+    if (DB_PROVIDER === 'sqlite') return runWithContext({ businessId: sess.business_id }, next)
+    return next()
+  } catch (error) {
+    return next(error)
+  }
 })
 
 // Resolve the caller's role in their business from the membership table.
-function resolveRole(req) {
+async function resolveRole(req) {
   if (!req.session) return null
+  if (DB_PROVIDER === 'mariadb') return mariaDbAuth.resolveRole(req.session)
   const user = db.prepare('SELECT email FROM users WHERE id = ?').get(req.session.user_id)
   if (!user) return null
   const m = db.prepare("SELECT role, status FROM business_members WHERE business_id = ? AND email = ?")
@@ -81,14 +223,18 @@ function resolveRole(req) {
   return m.role
 }
 
-// Every non-public API call must carry a valid, active SQLite session.
-app.use((req, res, next) => {
+// Every non-public API call must carry a valid session for the active provider.
+app.use(async (req, res, next) => {
   if (PUBLIC_PATHS.has(req.path)) return next()
   if (req.session) {
-    const role = resolveRole(req)
-    if (!role) return res.status(403).json({ error: 'Your account has no active membership for this business.' })
-    req.role = role
-    return next()
+    try {
+      const role = await resolveRole(req)
+      if (!role) return res.status(403).json({ error: 'Your account has no active membership for this business.' })
+      req.role = role
+      return next()
+    } catch (error) {
+      return next(error)
+    }
   }
   return res.status(401).json({ error: 'Authentication required.' })
 })
@@ -116,15 +262,14 @@ function requireRole(...roles) {
 function parseSubscriptionTimestamp(value) {
   if (typeof value !== 'string' || !value.trim()) return null
   const timestamp = value.trim()
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timestamp)
+  const normalized = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(\.\d{1,3})?$/.exec(timestamp)
     ? `${timestamp.replace(' ', 'T')}Z`
     : timestamp
   const parsed = Date.parse(normalized)
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function subscriptionState(bid, now = Date.now()) {
-  const sub = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid)
+function calculateSubscriptionState(sub, now = Date.now()) {
   if (!sub) return { sub: null, restricted: true, reason: 'NO_SUBSCRIPTION' }
 
   let status = sub.status
@@ -161,11 +306,31 @@ function subscriptionState(bid, now = Date.now()) {
     reason = 'SUBSCRIPTION_INACTIVE'
   }
 
-  if (status !== sub.status) {
-    db.prepare("UPDATE subscriptions SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, sub.id)
-    sub.status = status
+  return { sub: status === sub.status ? sub : { ...sub, status }, restricted: reason !== null, reason }
+}
+
+function subscriptionState(bid, now = Date.now()) {
+  const sub = db.prepare('SELECT * FROM subscriptions WHERE business_id = ?').get(bid)
+  const state = calculateSubscriptionState(sub, now)
+  if (sub && state.sub.status !== sub.status) {
+    db.prepare("UPDATE subscriptions SET status = ?, updated_at = datetime('now') WHERE id = ?").run(state.sub.status, sub.id)
   }
-  return { sub, restricted: reason !== null, reason }
+  return state
+}
+
+async function mariaDbSubscriptionState(sub, now = Date.now()) {
+  const state = calculateSubscriptionState(sub, now)
+  if (sub && state.sub.status !== sub.status) {
+    const updated = await mariaDbDatabase.execute(
+      'UPDATE subscriptions SET status = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ? AND status = ?',
+      [state.sub.status, sub.id, sub.status]
+    )
+    if (updated.affectedRows !== 1) {
+      const current = await mariaDbDatabase.select('SELECT * FROM subscriptions WHERE id = ? LIMIT 1', [sub.id])
+      return calculateSubscriptionState(current[0] ?? null, now)
+    }
+  }
+  return state
 }
 
 function subscriptionBlockDetails(reason) {
@@ -192,10 +357,20 @@ function isSubscriptionRecoveryRoute(req) {
   return req.path === '/api/support/tickets' || req.path.startsWith('/api/support/tickets/')
 }
 
-function requireActiveSubscription(_req, res, next) {
-  const bid = businessId()
+async function requireActiveSubscription(req, res, next) {
+  const bid = DB_PROVIDER === 'mariadb' ? req.session?.business_id : businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
-  const access = subscriptionState(bid)
+  let access
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      const { subscription } = await mariaDbAuth.getSubscription(bid)
+      access = await mariaDbSubscriptionState(subscription)
+    } catch (error) {
+      return next(error)
+    }
+  } else {
+    access = subscriptionState(bid)
+  }
   const { restricted, reason } = access
   if (restricted) {
     return res.status(403).json(subscriptionBlockDetails(reason))
@@ -203,14 +378,51 @@ function requireActiveSubscription(_req, res, next) {
   next()
 }
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (isSubscriptionRecoveryRoute(req)) return next()
-  const bid = businessId()
+  const bid = DB_PROVIDER === 'mariadb' ? req.session?.business_id : businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
-  const { restricted, reason } = subscriptionState(bid)
+  let state
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      const { subscription } = await mariaDbAuth.getSubscription(bid)
+      state = await mariaDbSubscriptionState(subscription)
+    } catch (error) {
+      return next(error)
+    }
+  } else {
+    state = subscriptionState(bid)
+  }
+  const { restricted, reason } = state
   if (restricted) return res.status(403).json(subscriptionBlockDetails(reason))
   next()
 })
+
+if (DB_PROVIDER === 'mariadb') {
+  app.use(createMariaDbBusinessRouter({
+    database: mariaDbDatabase,
+    deliverSupportEmail: emailDelivery.send,
+    supportEmail: process.env.SUPPORT_EMAIL,
+  }))
+  app.use('/api', (req, res, next) => {
+    const requestPath = req.originalUrl.split('?')[0]
+    if (
+      requestPath === '/api/health'
+      || (req.method === 'POST' && [
+        '/api/auth/register', '/api/auth/login', '/api/auth/logout',
+        '/api/auth/verify-email', '/api/auth/resend-email-otp',
+        '/api/auth/google/start', '/api/auth/google/link/start',
+      ].includes(requestPath))
+      || (req.method === 'GET' && [
+        '/api/bootstrap', '/api/plans', '/api/subscription',
+        '/api/auth/google/callback', '/api/auth/google/session',
+      ].includes(requestPath))
+    ) return next()
+    return res.status(503).json({
+      error: 'This API operation is not available with the configured MariaDB runtime.',
+    })
+  })
+}
 
 // ---------- helpers ----------
 const bool = (v) => (v === 1 || v === true ? true : false)
@@ -330,7 +542,7 @@ function checkLowStock(bid, productId) {
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'hesabuhela-api' }))
 
 // ---------- auth routes ----------
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res, next) => {
   const body = req.body || {}
   const businessName = String(body.businessName ?? '').trim()
   const ownerName = String(body.ownerName ?? '').trim()
@@ -347,6 +559,41 @@ app.post('/api/auth/register', (req, res) => {
   if (phone && !/^(\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g, ''))) errors.push('Enter a valid Kenyan phone number (e.g. 0712 345 678).')
   if (password.length < 6) errors.push('Password must be at least 6 characters.')
   if (errors.length) return res.status(400).json({ error: errors.join(' ') })
+
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      const code = createEmailOtp()
+      const result = await mariaDbAuth.register({
+        businessName,
+        ownerName,
+        email,
+        phone,
+        passwordHash: hashPassword(password),
+        businessType,
+        location,
+        emailOtpHash: emailOtpHash(email, code),
+      })
+      if (result.kind === 'duplicate_email') {
+        return res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' })
+      }
+      if (result.kind === 'missing_plan') {
+        return res.status(500).json({ error: 'No subscription plans are configured yet.' })
+      }
+      if (result.kind !== 'pending_verification') {
+        return res.status(500).json({ error: 'Registration could not be completed.' })
+      }
+      const delivery = await emailDelivery.send({
+        to: email,
+        ...createOtpEmail(code),
+      })
+      if (delivery !== 'sent') {
+        return res.status(503).json({ error: 'Your account is pending email verification. Request a new code shortly.' })
+      }
+      return res.status(201).json({ requiresEmailVerification: true, email })
+    } catch (error) {
+      return next(error)
+    }
+  }
 
   if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
     return res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' })
@@ -381,10 +628,90 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ token, business: created, trialStartedAt, trialEndsAt, plan: trialPlan })
 })
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/verify-email', async (req, res, next) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  const code = String(req.body?.code ?? '').trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter a valid email address and six-digit verification code.' })
+  }
+  if (DB_PROVIDER !== 'mariadb') {
+    return res.status(404).json({ error: 'Email verification is unavailable for this authentication provider.' })
+  }
+  try {
+    const result = await mariaDbAuth.verifyEmail({ email, codeHash: emailOtpHash(email, code) })
+    if (result.kind === 'invalid_code' || result.kind === 'expired_code') {
+      return res.status(400).json({ error: 'The verification code is invalid or expired.' })
+    }
+    if (result.kind === 'too_many_attempts') {
+      return res.status(429).json({ error: 'Too many verification attempts. Request a new code.' })
+    }
+    if (result.kind !== 'authenticated') {
+      return res.status(403).json({ error: 'No active business membership found for this account.' })
+    }
+    return res.json({ token: result.token, business: normBusiness(result.business) })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/auth/resend-email-otp', async (req, res, next) => {
+  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' })
+  }
+  if (DB_PROVIDER !== 'mariadb') {
+    return res.status(404).json({ error: 'Email verification is unavailable for this authentication provider.' })
+  }
+  try {
+    const code = createEmailOtp()
+    const result = await mariaDbAuth.resendEmailOtp({ email, codeHash: emailOtpHash(email, code) })
+    if (result.shouldSend) {
+      const delivery = await emailDelivery.send({
+        to: email,
+        ...createOtpEmail(code),
+      })
+      if (delivery !== 'sent') return res.status(503).json({ error: 'Email delivery is temporarily unavailable. Try again shortly.' })
+    }
+    return res.json({ message: 'If this account needs verification, a code has been sent.' })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/auth/login', async (req, res, next) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase()
   const password = String(req.body?.password ?? '')
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' })
+
+  if (DB_PROVIDER === 'mariadb') {
+    const wantedBusiness = req.body?.businessId ? Number(req.body.businessId) : null
+    if (wantedBusiness !== null && (!Number.isSafeInteger(wantedBusiness) || wantedBusiness < 1)) {
+      return res.status(403).json({ error: 'No active business membership found for this account.' })
+    }
+    try {
+      const result = await mariaDbAuth.login({
+        email,
+        password,
+        businessId: wantedBusiness,
+        verifyPassword,
+      })
+      if (result.kind === 'invalid_credentials') {
+        return res.status(401).json({ error: 'Incorrect email or password.' })
+      }
+      if (result.kind === 'email_unverified') {
+        return res.status(403).json({
+          code: 'EMAIL_VERIFICATION_REQUIRED',
+          error: 'Verify your email address before signing in.',
+        })
+      }
+      if (result.kind === 'no_membership') {
+        return res.status(403).json({ error: 'No active business membership found for this account.' })
+      }
+      return res.json({ token: result.token, business: normBusiness(result.business) })
+    } catch (error) {
+      return next(error)
+    }
+  }
 
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email)
   if (!user || !verifyPassword(password, user.password_hash)) {
@@ -402,14 +729,186 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ token, business })
 })
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res, next) => {
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      await mariaDbAuth.logout(req.session)
+      clearCookie(res, SESSION_COOKIE)
+      return res.json({ ok: true })
+    } catch (error) {
+      return next(error)
+    }
+  }
   db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ? AND business_id = ?')
     .run(req.session.id, req.session.user_id, req.session.business_id)
+  clearCookie(res, SESSION_COOKIE)
   res.json({ ok: true })
 })
 
+function googleFrontendRedirect(origin, path, status) {
+  const safeOrigin = corsOrigins.has(origin) ? origin : corsOrigins.values().next().value
+  if (!safeOrigin) return '/'
+  const query = new URLSearchParams({ google: status })
+  return `${safeOrigin}${path}?${query.toString()}`
+}
+
+function approvedGoogleFrontendOrigin(req) {
+  const origin = req.get('Origin')
+  return typeof origin === 'string' && corsOrigins.has(origin) ? origin : null
+}
+
+function unavailableGoogleAuth(res) {
+  return res.status(503).json({ error: 'Google sign-in is not available right now.' })
+}
+
+app.post('/api/auth/google/start', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb' || !googleOAuthService) return unavailableGoogleAuth(res)
+  const frontendOrigin = approvedGoogleFrontendOrigin(req)
+  if (!frontendOrigin) return res.status(403).json({ error: 'Google sign-in could not be started.' })
+
+  const intent = req.body?.intent
+  let registration = null
+  if (intent === 'register') {
+    const businessName = String(req.body?.businessName ?? '').trim()
+    const ownerName = String(req.body?.ownerName ?? '').trim()
+    const phone = String(req.body?.phone ?? '').trim()
+    const businessType = String(req.body?.businessType ?? 'general_retail').trim()
+    const location = String(req.body?.location ?? '').trim()
+    if (businessName.length < 2 || businessName.length > 191
+      || ownerName.length < 2 || ownerName.length > 191
+      || (phone && !/^(\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g, '')))
+      || !businessType || businessType.length > 191 || location.length > 191) {
+      return res.status(400).json({ error: 'Enter valid business and owner details before continuing.' })
+    }
+    registration = { businessName, ownerName, phone, businessType, location }
+  } else if (intent !== 'login') {
+    return res.status(400).json({ error: 'Choose a valid Google sign-in option.' })
+  }
+
+  try {
+    const flow = await googleOAuthService.start({ intent, registration, frontendOrigin })
+    res.cookie(GOOGLE_STATE_COOKIE, flow.state, googleCookieOptions(10 * 60 * 1000))
+    return res.json({ authorizationUrl: flow.authorizationUrl })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/auth/google/link/start', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb' || !googleOAuthService) return unavailableGoogleAuth(res)
+  const frontendOrigin = approvedGoogleFrontendOrigin(req)
+  if (!frontendOrigin || !req.session) {
+    return res.status(403).json({ error: 'Google account linking could not be started.' })
+  }
+
+  try {
+    const flow = await googleOAuthService.start({
+      intent: 'link',
+      userId: req.session.user_id,
+      sessionId: req.session.id,
+      frontendOrigin,
+    })
+    res.cookie(GOOGLE_STATE_COOKIE, flow.state, googleCookieOptions(10 * 60 * 1000))
+    return res.json({ authorizationUrl: flow.authorizationUrl })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.get('/api/auth/google/callback', async (req, res) => {
+  const cookieState = readCookie(req, GOOGLE_STATE_COOKIE)
+  clearCookie(res, GOOGLE_STATE_COOKIE)
+  if (DB_PROVIDER !== 'mariadb' || !googleOAuthService) {
+    return res.redirect(googleFrontendRedirect(null, '/signin', 'failed'))
+  }
+
+  try {
+    const result = await googleOAuthService.complete({
+      state: typeof req.query.state === 'string' ? req.query.state : '',
+      cookieState,
+      code: typeof req.query.code === 'string' ? req.query.code : '',
+      providerError: typeof req.query.error === 'string' ? req.query.error : '',
+    })
+    const origin = result.frontendOrigin
+    if (result.kind === 'authenticated') {
+      res.cookie(SESSION_COOKIE, result.token, googleCookieOptions(30 * 24 * 60 * 60 * 1000))
+      const path = result.intent === 'register' ? '/signup' : '/signin'
+      return res.redirect(googleFrontendRedirect(origin, path, 'success'))
+    }
+    if (result.kind === 'linked' || result.kind === 'already_linked') {
+      return res.redirect(googleFrontendRedirect(origin, '/app/settings', 'linked'))
+    }
+    const status = result.kind === 'cancelled' ? 'cancelled' : 'failed'
+    const path = result.intent === 'link' ? '/app/settings' : result.intent === 'register' ? '/signup' : '/signin'
+    return res.redirect(googleFrontendRedirect(origin, path, status))
+  } catch {
+    console.error('Google OAuth callback failed.')
+    return res.redirect(googleFrontendRedirect(null, '/signin', 'failed'))
+  }
+})
+
+app.get('/api/auth/google/session', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
+  const token = readCookie(req, SESSION_COOKIE)
+  if (!token) return res.status(401).json({ error: 'Google sign-in could not be completed.' })
+  try {
+    const session = await mariaDbAuth.findSession(token)
+    if (!session) {
+      clearCookie(res, SESSION_COOKIE)
+      return res.status(401).json({ error: 'Google sign-in could not be completed.' })
+    }
+    const context = await mariaDbAuth.getBootstrap(session)
+    if (!context) {
+      clearCookie(res, SESSION_COOKIE)
+      return res.status(403).json({ error: 'Google sign-in could not be completed.' })
+    }
+    return res.json({ business: normBusiness(context.business) })
+  } catch (error) {
+    return next(error)
+  }
+})
+
 // ---------- bootstrap (session context) ----------
-app.get('/api/bootstrap', (req, res) => {
+app.get('/api/bootstrap', async (req, res, next) => {
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      const context = await mariaDbAuth.getBootstrap(req.session)
+      if (!context) {
+        return res.status(403).json({ error: 'Your account has no active membership for this business.' })
+      }
+      const business = normBusiness(context.business)
+      const branches = context.branches.map(normBranch)
+      const { sub: subscription, restricted, reason: restrictionReason } =
+        await mariaDbSubscriptionState(context.subscription)
+      const owner = context.owner
+      const membership = owner
+        ? {
+          id: owner.id,
+          business_id: business.id,
+          user_id: owner.user_id,
+          email: owner.email,
+          full_name: owner.full_name,
+          role: owner.role,
+          status: owner.status,
+        }
+        : null
+      const profile = owner
+        ? { id: owner.user_id, full_name: owner.full_name ?? 'Owner', email: owner.email, phone: owner.phone ?? null, avatar_url: null }
+        : null
+      return res.json({
+        business,
+        branches,
+        subscription,
+        plan: context.plan,
+        membership,
+        profile,
+        restricted,
+        restrictionReason,
+      })
+    } catch (error) {
+      return next(error)
+    }
+  }
   const business = normBusiness(getBusiness())
   if (!business) {
     return res.json({
@@ -434,7 +933,14 @@ app.get('/api/bootstrap', (req, res) => {
 })
 
 // ---------- plans ----------
-app.get('/api/plans', (_req, res) => {
+app.get('/api/plans', async (_req, res, next) => {
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      return res.json(await mariaDbAuth.getPlans())
+    } catch (error) {
+      return next(error)
+    }
+  }
   res.json(db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY sort_order').all())
 })
 
@@ -443,37 +949,6 @@ const SUPPORT_TICKET_CATEGORIES = new Set(['general', 'billing', 'technical', 'a
 const SUPPORT_TICKET_STATUSES = new Set([
   'OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED',
 ])
-
-async function deliverSupportEmail({ to, replyTo, subject, text }) {
-  const { RESEND_API_KEY, SUPPORT_FROM_EMAIL } = process.env
-  if (!RESEND_API_KEY || !SUPPORT_FROM_EMAIL || !to) return 'not_configured'
-
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: SUPPORT_FROM_EMAIL,
-        to: [to],
-        ...(replyTo ? { reply_to: replyTo } : {}),
-        subject,
-        text,
-      }),
-      signal: AbortSignal.timeout(10000),
-    })
-    if (!response.ok) {
-      console.error(`Support email delivery failed with status ${response.status}.`)
-      return 'failed'
-    }
-    return 'sent'
-  } catch {
-    console.error('Support email delivery failed due to a network error.')
-    return 'failed'
-  }
-}
 
 app.post('/api/support/tickets', async (req, res) => {
   const name = String(req.body?.name ?? '').trim()
@@ -535,7 +1010,7 @@ app.post('/api/support/tickets', async (req, res) => {
   }
 
   const business = getBusiness()
-  const notificationStatus = await deliverSupportEmail({
+  const notificationStatus = await emailDelivery.send({
     to: process.env.SUPPORT_EMAIL,
     replyTo: email,
     subject: `[HESABU HELA Support ${ticket.ticket_ref}] ${subject}`,
@@ -688,7 +1163,7 @@ app.post('/api/support/tickets/:ticketRef/responses', requireRole(...ADMIN_ROLES
     })
   }
 
-  const notificationStatus = await deliverSupportEmail({
+  const notificationStatus = await emailDelivery.send({
     to: response.contact_email,
     replyTo: process.env.SUPPORT_EMAIL,
     subject: `[HESABU HELA Support ${response.ticket_ref}] A response to your ticket`,
@@ -1967,7 +2442,18 @@ app.put('/api/settings/profile', requireRole(...ADMIN_ROLES), requireActiveSubsc
 })
 
 // ---------- subscription & simulated M-Pesa ----------
-app.get('/api/subscription', (req, res) => {
+app.get('/api/subscription', async (req, res, next) => {
+  if (DB_PROVIDER === 'mariadb') {
+    try {
+      const { subscription: rawSubscription, plan, payments } =
+        await mariaDbAuth.getSubscription(req.session.business_id)
+      const { sub: subscription, restricted, reason: restrictionReason } =
+        await mariaDbSubscriptionState(rawSubscription)
+      return res.json({ subscription, plan, payments, restricted, restrictionReason })
+    } catch (error) {
+      return next(error)
+    }
+  }
   const bid = requireBusiness(res); if (!bid) return
   const { sub: subscription, restricted, reason: restrictionReason } = subscriptionState(bid)
   const plan = subscription ? db.prepare('SELECT * FROM plans WHERE id = ?').get(subscription.plan_id) ?? null : null
@@ -1980,7 +2466,30 @@ app.get('/api/subscription', (req, res) => {
   res.json({ subscription, plan, payments, restricted, restrictionReason })
 })
 
-app.get('/api/subscription/payments/:paymentId', requireRole(...ADMIN_ROLES), (req, res) => {
+app.get('/api/subscription/payments/:paymentId', requireRole(...ADMIN_ROLES), async (req, res, next) => {
+  if (DB_PROVIDER === 'mariadb') {
+    const paymentId = Number(req.params.paymentId)
+    if (!Number.isSafeInteger(paymentId) || paymentId < 1) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+    try {
+      const payment = await mariaDbAuth.getPayment(req.session.business_id, paymentId)
+      if (!payment) return res.status(404).json({ error: 'Payment not found.' })
+      return res.json({
+        id: payment.id,
+        amount_kes: payment.amount_kes,
+        method: payment.method,
+        status: payment.status,
+        mpesa_receipt_number: payment.mpesa_receipt_number,
+        created_at: payment.created_at,
+        simulated: payment.mpesa_checkout_request_id
+          ? payment.mpesa_merchant_request_id === null
+          : null,
+      })
+    } catch (error) {
+      return next(error)
+    }
+  }
   const bid = requireBusiness(res); if (!bid) return
   const paymentId = Number(req.params.paymentId)
   if (!Number.isSafeInteger(paymentId) || paymentId < 1) {
@@ -2252,6 +2761,9 @@ async function queryDarajaPayment(checkoutRequestId, config) {
 }
 
 app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(503).json({ error: 'Automatic M-Pesa subscription payments are temporarily unavailable.' })
+  }
   const bid = requireBusiness(res); if (!bid) return
   const { planId, phoneNumber } = req.body
   const phone = String(phoneNumber ?? '').replace(/[\s-]/g, '')
@@ -2407,6 +2919,9 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
 // Daraja callback: authenticate the configured shared secret and validate all
 // success fields before atomically completing a payment.
 app.post('/api/subscription/mpesa/callback', async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(503).json({ ResultCode: 1, ResultDesc: 'Automatic M-Pesa subscription payments are disabled' })
+  }
   const secret = process.env.DARAJA_CALLBACK_SECRET
   if (typeof secret !== 'string' || secret.length < 32) {
     return res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment callback verification is not configured' })
@@ -2692,9 +3207,31 @@ app.use((err, _req, res, _next) => {
 
 const isMainModule = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 if (isMainModule) {
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`HESABU HELA API listening on http://0.0.0.0:${PORT}`)
   })
+  const shutdown = (signal) => {
+    server.close(async (error) => {
+      if (error) {
+        console.error(`HTTP server shutdown failed after ${signal}.`)
+        process.exitCode = 1
+      }
+      try {
+        emailDelivery.close()
+      } catch {
+        console.error(`SMTP transport shutdown failed after ${signal}.`)
+        process.exitCode = 1
+      }
+      try {
+        if (mariaDbDatabase) await mariaDbDatabase.close()
+      } catch {
+        console.error(`MariaDB pool shutdown failed after ${signal}.`)
+        process.exitCode = 1
+      }
+    })
+  }
+  process.once('SIGINT', () => shutdown('SIGINT'))
+  process.once('SIGTERM', () => shutdown('SIGTERM'))
 }
 
 export { app, redactSensitiveQueryParams }

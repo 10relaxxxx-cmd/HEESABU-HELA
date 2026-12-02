@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 test('unsupported authentication providers fail startup explicitly', () => {
-  for (const provider of ['supabase', 'postgres']) {
+  for (const provider of ['supabase', 'sqlite', 'postgres']) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-auth-provider-'))
     try {
       const dbPath = path.join(dir, 'test.db')
@@ -28,7 +28,7 @@ test('unsupported authentication providers fail startup explicitly', () => {
 
       assert.notEqual(result.status, 0, `${provider} should not start`)
       assert.match(result.stderr, /Unsupported AUTH_PROVIDER/)
-      assert.match(result.stderr, /Only "sqlite" is supported/)
+      assert.match(result.stderr, /Only "express" is supported/)
       assert.equal(fs.existsSync(dbPath), false, 'SQLite must not be opened for an unsupported provider')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })

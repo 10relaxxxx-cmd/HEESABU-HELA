@@ -2,7 +2,7 @@
 import { getAccessToken } from '@/lib/auth'
 
 // Local development defaults to /api.
-// Production can use VITE_API_URL, e.g. https://api.example.com/api.
+// Production can use VITE_API_URL, e.g. https://api.kinyua.co.ke/api.
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -18,6 +18,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${normalizedPath}`, {
     ...init,
     headers,
+    credentials: 'include',
   })
 
   const data = await res.json().catch(() => ({}))

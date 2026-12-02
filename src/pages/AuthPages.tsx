@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { ArrowRight, ShieldCheck, Smartphone, CreditCard, CheckCircle2, Loader2, ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, Phone, User, Building2, MapPin, Headphones, BadgeCheck, RefreshCw, WifiOff } from 'lucide-react'
 import { Button, Input, Field, Select } from '@/components/ui'
 import { api } from '@/lib/api'
-import { setToken } from '@/lib/auth'
+import { clearToken, setToken } from '@/lib/auth'
 import { useToast } from '@/components/Toast'
 
 const phoneRegex = /^(\+?254|0)[17]\d{8}$/
@@ -19,6 +19,14 @@ const registerSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
   businessType: z.string(),
   location: z.string().optional(),
+})
+
+const googleRegisterSchema = registerSchema.pick({
+  businessName: true,
+  ownerName: true,
+  phone: true,
+  businessType: true,
+  location: true,
 })
 
 const loginSchema = z.object({
@@ -42,7 +50,7 @@ const BUSINESS_TYPES = [
 
 const BENEFITS = [
   { icon: ShieldCheck, title: '30-day free trial', desc: 'Full access to every feature. No credit card required.' },
-  { icon: Smartphone, title: 'M-Pesa billing built in', desc: 'Pay your subscription securely via Daraja STK Push.' },
+  { icon: Smartphone, title: 'Subscription management', desc: 'Manage your plan and monitor subscription status.' },
   { icon: CreditCard, title: 'Sell from day one', desc: 'Point of sale, inventory ledger, credit tracking and reports.' },
 ]
 
@@ -51,11 +59,16 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   const toast = useToast()
   const [serverError, setServerError] = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null)
+  const [verificationCode, setVerificationCode] = useState('')
+  const [isVerifying, setIsVerifying] = useState(false)
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false)
 
   const isRegister = mode === 'register'
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<RegisterForm | LoginForm>({
     resolver: zodResolver(isRegister ? registerSchema : loginSchema),
@@ -64,12 +77,76 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
       : { email: '', password: '' },
   })
 
+  useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get('google')
+    if (!result) return
+    window.history.replaceState({}, '', window.location.pathname)
+    if (result === 'cancelled') {
+      setServerError('Google sign-in was cancelled.')
+      return
+    }
+    if (result !== 'success') {
+      setServerError('Google sign-in could not be completed. Try again or use email and password.')
+      return
+    }
+
+    clearToken()
+    setIsGoogleLoading(true)
+    void api.get<{ business: { name: string } }>('/auth/google/session')
+      .then(({ business }) => {
+        toast('success', `Welcome to ${business.name}.`)
+        navigate('/app', { replace: true })
+      })
+      .catch(() => {
+        setServerError('Google sign-in could not be completed. Try again or use email and password.')
+      })
+      .finally(() => setIsGoogleLoading(false))
+  }, [navigate, toast])
+
+  async function startGoogleAuth() {
+    setServerError(null)
+    let body: Record<string, string> = { intent: isRegister ? 'register' : 'login' }
+    if (isRegister) {
+      const parsed = googleRegisterSchema.safeParse(getValues())
+      if (!parsed.success) {
+        setServerError(parsed.error.issues[0]?.message ?? 'Enter your business details to continue.')
+        return
+      }
+      body = {
+        ...body,
+        businessName: parsed.data.businessName,
+        ownerName: parsed.data.ownerName,
+        phone: parsed.data.phone.replace(/[\s-]/g, ''),
+        businessType: parsed.data.businessType,
+        location: parsed.data.location ?? '',
+      }
+    }
+
+    setIsGoogleLoading(true)
+    try {
+      const { authorizationUrl } = await api.post<{ authorizationUrl: string }>('/auth/google/start', body)
+      const googleUrl = new URL(authorizationUrl)
+      if (googleUrl.origin !== 'https://accounts.google.com') {
+        throw new Error('Invalid Google authorization endpoint.')
+      }
+      window.location.assign(googleUrl.toString())
+    } catch {
+      setServerError('Google sign-in is unavailable. Try again or use email and password.')
+      setIsGoogleLoading(false)
+    }
+  }
+
   async function onSubmit(values: RegisterForm | LoginForm) {
     setServerError(null)
     try {
       if (isRegister) {
         const v = values as RegisterForm
-        const res = await api.post<{ token: string; business: { name: string } }>('/auth/register', {
+        const res = await api.post<{
+          token?: string
+          business?: { name: string }
+          requiresEmailVerification?: boolean
+          email?: string
+        }>('/auth/register', {
           businessName: v.businessName,
           ownerName: v.ownerName,
           email: v.email,
@@ -78,6 +155,13 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
           businessType: v.businessType,
           location: v.location || undefined,
         })
+        if (res.requiresEmailVerification) {
+          setVerificationEmail(res.email ?? v.email)
+          setServerError(null)
+          toast('success', 'A verification code has been sent to your email.')
+          return
+        }
+        if (!res.token || !res.business) throw new Error('Registration response was incomplete.')
         setToken(res.token)
         toast('success', `${res.business.name} created — your free trial has started!`)
       } else {
@@ -91,7 +175,48 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
       }
       navigate('/app', { replace: true })
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : 'Something went wrong. Try again.')
+      const message = err instanceof Error ? err.message : 'Something went wrong. Try again.'
+      setServerError(message)
+      if (message.toLowerCase().includes('verify your email')
+        || message.toLowerCase().includes('pending email verification')) {
+        const v = values as RegisterForm | LoginForm
+        setVerificationEmail(v.email)
+      }
+    }
+  }
+
+  async function submitEmailCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!verificationEmail) return
+    setServerError(null)
+    setIsVerifying(true)
+    try {
+      const result = await api.post<{ token: string; business: { name: string } }>('/auth/verify-email', {
+        email: verificationEmail,
+        code: verificationCode,
+      })
+      setToken(result.token)
+      toast('success', `Welcome to ${result.business.name}.`)
+      navigate('/app', { replace: true })
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Verification failed. Try again.')
+    } finally {
+      setIsVerifying(false)
+    }
+  }
+
+  async function resendEmailCode() {
+    if (!verificationEmail) return
+    setServerError(null)
+    setIsVerifying(true)
+    try {
+      const result = await api.post<{ message: string }>('/auth/resend-email-otp', { email: verificationEmail })
+      setServerError(null)
+      toast('success', result.message)
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Could not resend the verification code.')
+    } finally {
+      setIsVerifying(false)
     }
   }
 
@@ -177,6 +302,41 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                 <span className="font-bold">!</span> {serverError}
               </div>
             )}
+            {verificationEmail ? (
+              <div className="mt-6 space-y-4">
+                <p className="text-sm text-slate-600">
+                  Enter the six-digit code sent to <strong>{verificationEmail}</strong>. The code expires after 10 minutes.
+                </p>
+                <form onSubmit={submitEmailCode} className="space-y-4">
+                  <Field label="Email verification code">
+                    <Input
+                      className="h-12 border-slate-300 bg-slate-50 text-center text-lg tracking-[0.4em]"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      value={verificationCode}
+                      onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      required
+                    />
+                  </Field>
+                  <Button type="submit" className="w-full h-12 !rounded-lg !bg-emerald-700 !text-white" disabled={isVerifying || verificationCode.length !== 6}>
+                    {isVerifying ? <><Loader2 size={17} className="animate-spin" /> Checking code…</> : <>Verify email <ArrowRight size={17} /></>}
+                  </Button>
+                </form>
+                <Button type="button" className="w-full" disabled={isVerifying} onClick={resendEmailCode}>
+                  Resend verification code
+                </Button>
+                <button type="button" className="w-full text-sm text-slate-500 hover:text-slate-800" onClick={() => {
+                  setVerificationEmail(null)
+                  setVerificationCode('')
+                  setServerError(null)
+                }}>
+                  Back to sign in or registration
+                </button>
+              </div>
+            ) : (
+            <>
             <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
               {isRegister && (
                 <>
@@ -254,15 +414,32 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                 )}
               </Button>
             </form>
+            <div className="my-5 flex items-center gap-3 text-xs font-semibold text-slate-400">
+              <span className="h-px flex-1 bg-slate-200" />
+              or continue with
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+            <Button
+              type="button"
+              className="w-full h-12 !rounded-lg border border-slate-300 !bg-white !text-slate-800 hover:!bg-slate-50"
+              disabled={isGoogleLoading || isSubmitting}
+              onClick={startGoogleAuth}
+            >
+              {isGoogleLoading
+                ? <><Loader2 size={17} className="animate-spin" /> Connecting to Google…</>
+                : <><span className="font-extrabold text-base text-blue-600">G</span> Continue with Google</>}
+            </Button>
+            </>
+            )}
 
-            <div className="mt-5 text-center text-sm text-slate-500">
+            {!verificationEmail && <div className="mt-5 text-center text-sm text-slate-500">
               {isRegister ? (
                 <>Already have an account? <Link to="/signin" className="font-bold text-emerald-700 hover:underline">Sign in</Link></>
               ) : (
                 <>New to HESABU HELA? <Link to="/signup" className="font-bold text-emerald-700 hover:underline">Register your business</Link></>
               )}
-            </div>
-            {isRegister && (
+            </div>}
+            {isRegister && !verificationEmail && (
               <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400 mt-4">
                 <CheckCircle2 size={14} className="text-emerald-600" /> Your data stays private to your business
               </p>
