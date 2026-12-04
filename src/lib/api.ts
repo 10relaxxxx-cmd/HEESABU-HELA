@@ -1,9 +1,7 @@
 
 import { getAccessToken } from '@/lib/auth'
 
-// Local development defaults to /api.
-// Production can use VITE_API_URL, e.g. https://api.kinyua.co.ke/api.
-const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
+const API_BASE_URL = '/api'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await getAccessToken()

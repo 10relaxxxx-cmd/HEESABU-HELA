@@ -15,7 +15,7 @@ import { assertActiveDatabaseProvider, resolveDatabaseProvider } from './db-prov
 import { createOtpEmail, createSmtpMailer, getSmtpConfig } from './email-smtp.js'
 import { createGoogleOAuthService, getGoogleOAuthConfig } from './google-oauth.js'
 import { createMariaDbDatabase } from './mariadb/database.js'
-import { createMariaDbAuth } from './mariadb/auth.js'
+import { createMariaDbAuth, GOOGLE_ONBOARDING_BUSINESS_NAME } from './mariadb/auth.js'
 import { createMariaDbBusinessRouter } from './mariadb/business-api.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -97,6 +97,10 @@ const PUBLIC_PATHS = new Set([
   '/api/auth/google/start', '/api/auth/google/callback', '/api/auth/google/session',
   '/api/subscription/mpesa/callback',
 ])
+function isApiRequest(req) {
+  return /^\/api(?:\/|$)/i.test(req.path)
+}
+
 const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 const GOOGLE_STATE_COOKIE = process.env.NODE_ENV === 'production'
   ? '__Host-hh_google_state'
@@ -186,7 +190,7 @@ function bearerToken(req) {
 }
 
 app.use(async (req, res, next) => {
-  if (PUBLIC_PATHS.has(req.path)) return next()
+  if (!isApiRequest(req) || PUBLIC_PATHS.has(req.path)) return next()
   const authorizationToken = bearerToken(req)
   const cookieToken = readCookie(req, SESSION_COOKIE)
   const token = authorizationToken || cookieToken
@@ -225,7 +229,7 @@ async function resolveRole(req) {
 
 // Every non-public API call must carry a valid session for the active provider.
 app.use(async (req, res, next) => {
-  if (PUBLIC_PATHS.has(req.path)) return next()
+  if (!isApiRequest(req) || PUBLIC_PATHS.has(req.path)) return next()
   if (req.session) {
     try {
       const role = await resolveRole(req)
@@ -351,6 +355,7 @@ function subscriptionBlockDetails(reason) {
 function isSubscriptionRecoveryRoute(req) {
   if (PUBLIC_PATHS.has(req.path)) return true
   if (req.method === 'POST' && req.path === '/api/auth/logout') return true
+  if (req.method === 'POST' && req.path === '/api/auth/google/onboarding') return true
   if (req.method === 'GET' && (req.path === '/api/bootstrap' || req.path === '/api/subscription')) return true
   if (req.method === 'GET' && /^\/api\/subscription\/payments\/\d+$/.test(req.path)) return true
   if (req.method === 'POST' && req.path === '/api/subscription/pay') return true
@@ -379,7 +384,7 @@ async function requireActiveSubscription(req, res, next) {
 }
 
 app.use(async (req, res, next) => {
-  if (isSubscriptionRecoveryRoute(req)) return next()
+  if (!isApiRequest(req) || isSubscriptionRecoveryRoute(req)) return next()
   const bid = DB_PROVIDER === 'mariadb' ? req.session?.business_id : businessId()
   if (!bid) return res.status(404).json({ error: 'No business found.' })
   let state
@@ -411,7 +416,7 @@ if (DB_PROVIDER === 'mariadb') {
       || (req.method === 'POST' && [
         '/api/auth/register', '/api/auth/login', '/api/auth/logout',
         '/api/auth/verify-email', '/api/auth/resend-email-otp',
-        '/api/auth/google/start', '/api/auth/google/link/start',
+        '/api/auth/google/start', '/api/auth/google/link/start', '/api/auth/google/onboarding',
       ].includes(requestPath))
       || (req.method === 'GET' && [
         '/api/bootstrap', '/api/plans', '/api/subscription',
@@ -772,13 +777,13 @@ app.post('/api/auth/google/start', async (req, res, next) => {
     const businessName = String(req.body?.businessName ?? '').trim()
     const ownerName = String(req.body?.ownerName ?? '').trim()
     const phone = String(req.body?.phone ?? '').trim()
-    const businessType = String(req.body?.businessType ?? 'general_retail').trim()
+    const businessType = String(req.body?.businessType ?? '').trim()
     const location = String(req.body?.location ?? '').trim()
-    if (businessName.length < 2 || businessName.length > 191
-      || ownerName.length < 2 || ownerName.length > 191
+    if ((businessName && (businessName.length < 2 || businessName.length > 191))
+      || (ownerName && (ownerName.length < 2 || ownerName.length > 191))
       || (phone && !/^(\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g, '')))
-      || !businessType || businessType.length > 191 || location.length > 191) {
-      return res.status(400).json({ error: 'Enter valid business and owner details before continuing.' })
+      || businessType.length > 191 || location.length > 191) {
+      return res.status(400).json({ error: 'Enter valid optional business details before continuing.' })
     }
     registration = { businessName, ownerName, phone, businessType, location }
   } else if (intent !== 'login') {
@@ -832,7 +837,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
     const origin = result.frontendOrigin
     if (result.kind === 'authenticated') {
       res.cookie(SESSION_COOKIE, result.token, googleCookieOptions(30 * 24 * 60 * 60 * 1000))
-      const path = result.intent === 'register' ? '/signup' : '/signin'
+      const path = result.onboardingRequired ? '/business-onboarding' : (result.intent === 'register' ? '/signup' : '/signin')
       return res.redirect(googleFrontendRedirect(origin, path, 'success'))
     }
     if (result.kind === 'linked' || result.kind === 'already_linked') {
@@ -844,6 +849,44 @@ app.get('/api/auth/google/callback', async (req, res) => {
   } catch {
     console.error('Google OAuth callback failed.')
     return res.redirect(googleFrontendRedirect(null, '/signin', 'failed'))
+  }
+})
+
+app.post('/api/auth/google/onboarding', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
+  if (!req.session) return res.status(401).json({ error: 'Authentication required.' })
+
+  const body = req.body ?? {}
+  const businessName = String(body.businessName ?? '').trim()
+  const ownerName = String(body.ownerName ?? '').trim()
+  const phone = String(body.phone ?? '').trim()
+  const normalizedPhone = phone.replace(/[\s-]/g, '')
+  const businessType = String(body.businessType ?? '').trim()
+  const location = String(body.location ?? '').trim()
+  if (businessName.length < 2 || businessName.length > 191
+    || ownerName.length < 2 || ownerName.length > 191
+    || !/^(\+?254|0)[17]\d{8}$/.test(normalizedPhone)
+    || !businessType || businessType.length > 191
+    || location.length > 191) {
+    return res.status(400).json({ error: 'Enter valid business name, owner name, phone, and business type.' })
+  }
+
+  try {
+    const result = await mariaDbAuth.completeGoogleOnboarding({
+      userId: req.session.user_id,
+      businessId: req.session.business_id,
+      businessName,
+      ownerName,
+      phone: normalizedPhone,
+      businessType,
+      location,
+    })
+    if (result.kind !== 'completed' || !result.business) {
+      return res.status(403).json({ error: 'Google business onboarding could not be completed.' })
+    }
+    return res.json({ business: normBusiness(result.business) })
+  } catch (error) {
+    return next(error)
   }
 })
 
@@ -862,7 +905,10 @@ app.get('/api/auth/google/session', async (req, res, next) => {
       clearCookie(res, SESSION_COOKIE)
       return res.status(403).json({ error: 'Google sign-in could not be completed.' })
     }
-    return res.json({ business: normBusiness(context.business) })
+    return res.json({
+      business: normBusiness(context.business),
+      onboardingRequired: context.business.name === GOOGLE_ONBOARDING_BUSINESS_NAME,
+    })
   } catch (error) {
     return next(error)
   }
@@ -904,6 +950,7 @@ app.get('/api/bootstrap', async (req, res, next) => {
         profile,
         restricted,
         restrictionReason,
+        onboardingRequired: context.business.name === GOOGLE_ONBOARDING_BUSINESS_NAME,
       })
     } catch (error) {
       return next(error)
@@ -3194,6 +3241,7 @@ app.get('/api/reports', (req, res) => {
 
 // ---------- serve built frontend in production ----------
 const distDir = path.join(__dirname, '..', 'dist')
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }))
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir))
   app.get(/.*/, (_req, res) => res.sendFile(path.join(distDir, 'index.html')))
@@ -3205,33 +3253,102 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Internal server error' })
 })
 
+let httpServer = null
+let startPromise = null
+let shutdownPromise = null
+let shutdownHandlersRegistered = false
+let resourceCleanupPromise = null
+
 const isMainModule = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
-if (isMainModule) {
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`HESABU HELA API listening on http://0.0.0.0:${PORT}`)
-  })
-  const shutdown = (signal) => {
-    server.close(async (error) => {
+
+function closeRuntimeResources() {
+  if (resourceCleanupPromise) return resourceCleanupPromise
+
+  resourceCleanupPromise = (async () => {
+    try {
+      emailDelivery.close()
+    } catch {
+      console.error('SMTP transport shutdown failed.')
+      process.exitCode = 1
+    }
+    try {
+      if (mariaDbDatabase) await mariaDbDatabase.close()
+    } catch {
+      console.error('MariaDB pool shutdown failed.')
+      process.exitCode = 1
+    }
+  })()
+
+  return resourceCleanupPromise
+}
+
+function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise
+
+  shutdownPromise = new Promise((resolve) => {
+    if (!httpServer?.listening) {
+      closeRuntimeResources().then(resolve)
+      return
+    }
+
+    httpServer.close((error) => {
       if (error) {
         console.error(`HTTP server shutdown failed after ${signal}.`)
         process.exitCode = 1
       }
-      try {
-        emailDelivery.close()
-      } catch {
-        console.error(`SMTP transport shutdown failed after ${signal}.`)
-        process.exitCode = 1
-      }
-      try {
-        if (mariaDbDatabase) await mariaDbDatabase.close()
-      } catch {
-        console.error(`MariaDB pool shutdown failed after ${signal}.`)
-        process.exitCode = 1
-      }
+      closeRuntimeResources().then(resolve)
     })
+  })
+
+  return shutdownPromise
+}
+
+function registerShutdownHandlers() {
+  if (shutdownHandlersRegistered) return
+  shutdownHandlersRegistered = true
+  process.once('SIGINT', () => { void shutdown('SIGINT') })
+  process.once('SIGTERM', () => { void shutdown('SIGTERM') })
+}
+
+function reportStartupFailure() {
+  console.error('HESABU HELA server startup failed. Check the hosting configuration.')
+  process.exitCode = 1
+}
+
+export function startServer() {
+  if (startPromise) return startPromise
+
+  let candidate
+  try {
+    candidate = app.listen(PORT, '0.0.0.0')
+  } catch (error) {
+    startPromise = closeRuntimeResources().then(() => { throw error })
+    return startPromise
   }
-  process.once('SIGINT', () => shutdown('SIGINT'))
-  process.once('SIGTERM', () => shutdown('SIGTERM'))
+
+  httpServer = candidate
+  startPromise = new Promise((resolve, reject) => {
+    const onListening = () => {
+      candidate.removeListener('error', onError)
+      registerShutdownHandlers()
+      console.log(`HESABU HELA API listening on http://0.0.0.0:${PORT}`)
+      resolve(candidate)
+    }
+    const onError = (error) => {
+      candidate.removeListener('listening', onListening)
+      if (httpServer === candidate) httpServer = null
+      closeRuntimeResources().then(() => reject(error))
+    }
+
+    candidate.once('error', onError)
+    candidate.once('listening', onListening)
+  })
+
+  return startPromise
+}
+
+if (isMainModule) {
+  startServer().catch(reportStartupFailure)
 }
 
 export { app, redactSensitiveQueryParams }

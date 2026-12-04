@@ -98,10 +98,6 @@ export function createGoogleOAuthService({
       if ((intent === 'link') !== validSessionId) {
         throw new TypeError('Google account linking requires an active session.')
       }
-      if (intent === 'register' && (!registration?.businessName || !registration?.ownerName)) {
-        throw new TypeError('Google registration requires business and owner details.')
-      }
-
       const state = randomBytes(32).toString('base64url')
       const nonce = randomBytes(32).toString('base64url')
       const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync()

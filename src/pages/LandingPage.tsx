@@ -18,6 +18,25 @@ interface ApiPlan {
   is_active: number; sort_order: number; features?: string | null
 }
 
+const PLAN_DESCRIPTIONS: Record<string, string> = {
+  'Mwananchi Starter': 'For retailers managing sales, inventory, and basic reporting from one branch.',
+  'Mwananchi Standard': 'For retailers managing customer credit, suppliers, expenses, and advanced reporting.',
+  'Mwananchi Business': 'For teams coordinating staff, stock transfers, and operations across up to two branches.',
+  'Mwananchi Premium': 'For multi-branch retailers requiring consolidated reports, priority support, and advanced analytics.',
+}
+
+const PLAN_FEATURE_LABELS: Record<string, string> = {
+  'Cash na M-Pesa sales recording': 'Cash and M-Pesa sales recording',
+  'Kila kitu cha Starter': 'Includes all Mwananchi Starter features',
+  'Kila kitu cha Standard': 'Includes all Mwananchi Standard features',
+  'Stock tracking': 'Inventory tracking',
+  'Expenses tracking': 'Expense tracking',
+  'Advanced reports': 'Advanced reporting',
+  'Multiple branches (limited)': 'Multi-branch access',
+  'CSV/PDF exports': 'CSV and PDF exports',
+  'POS & sales': 'Point of sale and sales management',
+}
+
 function toPlan(p: ApiPlan): Plan {
   let features: string[] = []
   if (p.features) {
@@ -31,26 +50,17 @@ function toPlan(p: ApiPlan): Plan {
     id: p.id,
     name: p.name,
     price: p.monthly_price_kes,
-    description: p.description,
+    description: PLAN_DESCRIPTIONS[p.name] ?? p.description,
     max_users: p.max_users,
     max_branches: p.max_branches,
-    features,
+    features: features.map((feature) => PLAN_FEATURE_LABELS[feature] ?? feature),
   }
 }
 
 
 interface LandingStats {
   businesses: number
-  products: number
   branches: number
-  sales30d: number
-}
-
-function fmtCompact(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)}B`
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`
-  if (n >= 1e4) return `${(n / 1e3).toFixed(0)}K`
-  return Math.round(n).toLocaleString()
 }
 
 const FEATURES = [
@@ -94,7 +104,7 @@ export function LandingPage() {
     // as new businesses register and sell. No hardcoded marketing numbers.
     api.get<LandingStats>('/stats')
       .then((data) => {
-        const values = data && [data.businesses, data.products, data.branches, data.sales30d]
+        const values = data && [data.businesses, data.branches]
         if (values && values.every((value) => typeof value === 'number' && Number.isFinite(value))) {
           setStats(data)
         } else {
@@ -110,19 +120,9 @@ export function LandingPage() {
   return (
     <div className="min-h-screen bg-white text-ink-900 overflow-x-hidden">
       {/* ── Contact and brand strip ── */}
-      <div className="bg-forest text-white/85 text-[13px]">
+      <div className="hidden bg-forest text-white/85 text-[13px] md:block">
         <div className="max-w-7xl mx-auto px-5 h-9 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 sm:gap-5">
-            <a href="mailto:biz@kinyua.co.ke" className="flex items-center gap-1.5 hover:text-white transition">
-              <Mail size={13} className="text-brand-400" />
-              <span className="hidden sm:inline">biz@kinyua.co.ke</span>
-            </a>
-            <a href="tel:0739039346" className="flex items-center gap-1.5 hover:text-white transition">
-              <Phone size={13} className="text-brand-400" />
-              0739039346
-            </a>
-          </div>
-          <p className="hidden md:block text-brand-300 font-semibold tracking-wide">Sell · Track · Grow — Web POS System</p>
+          <p className="text-brand-300 font-semibold tracking-wide">Sell · Track · Grow — Web POS System</p>
           <p className="hidden lg:block text-white/70">30-day free trial · No card required</p>
         </div>
       </div>
@@ -195,17 +195,15 @@ export function LandingPage() {
       {/* ── Social proof strip ── */}
       {!statsUnavailable && (
         <section className="border-y border-border bg-ink-50/60" aria-label="Live platform activity">
-          <div className="max-w-7xl mx-auto px-5 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
-            {statsLoading ? Array.from({ length: 4 }).map((_, i) => (
+          <div className="max-w-3xl mx-auto px-5 py-8 grid grid-cols-2 gap-6 text-center">
+            {statsLoading ? Array.from({ length: 2 }).map((_, i) => (
               <div key={i} aria-hidden="true">
                 <div className="h-8 w-24 mx-auto bg-ink-100 rounded animate-pulse" />
                 <div className="h-3.5 w-28 mx-auto bg-ink-100 rounded mt-2 animate-pulse" />
               </div>
             )) : stats && [
               [stats.businesses.toLocaleString(), 'businesses'],
-              [`KES ${fmtCompact(stats.sales30d)}`, 'processed in 30 days'],
               [stats.branches.toLocaleString(), 'branches'],
-              [stats.products.toLocaleString(), 'products tracked'],
             ].map(([value, label]) => (
               <div key={label}>
                 <p className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink-900">{value}</p>
@@ -321,9 +319,9 @@ export function LandingPage() {
       {/* ── Pricing ── */}
       <section id="pricing" className="max-w-7xl mx-auto px-5 py-20 lg:py-28">
         <div className="text-center max-w-2xl mx-auto">
-          <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">Pricing</p>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">Simple plans that grow with you</h2>
-          <p className="text-ink-500 mt-4">Every plan starts with a 30-day free trial. Prices in KES, billed monthly — cancel anytime.</p>
+          <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">Plans &amp; pricing</p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">Plans for your business operations</h2>
+          <p className="text-ink-500 mt-4">Compare monthly prices, included features, and account limits. New accounts receive a 30-day free trial with no card required. Annual prices reflect two months free. Cancel anytime.</p>
         </div>
         {plansLoading ? (
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-14">
@@ -338,8 +336,8 @@ export function LandingPage() {
           </div>
         ) : plansError || plans.length === 0 ? (
           <div className="mt-14 rounded-2xl border border-border bg-ink-50 p-10 text-center">
-            <p className="font-semibold text-ink-900">Plans are temporarily unavailable</p>
-            <p className="text-sm text-ink-500 mt-1.5">Please refresh the page in a moment — your 30-day free trial still applies either way.</p>
+            <p className="font-semibold text-ink-900">Plan details are temporarily unavailable</p>
+            <p className="text-sm text-ink-500 mt-1.5">Refresh the page to try again.</p>
           </div>
         ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-14">
@@ -348,16 +346,15 @@ export function LandingPage() {
             const cheapest = p.price === Math.min(...plans.map((x) => x.price))
             return (
               <div key={p.id} className={`relative rounded-2xl p-6 flex flex-col transition-all duration-200 ${popular ? 'bg-sidebar text-white border-2 border-brand-500 shadow-pop lg:-translate-y-2' : 'bg-white border border-border hover:shadow-lift hover:-translate-y-1'}`}>
-                {popular && <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-brand-500 text-white text-[11px] font-extrabold px-3 py-1 rounded-full shadow-sm tracking-wide">MOST POPULAR</span>}
-                {!popular && cheapest && <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-white border border-brand-300 text-brand-700 text-[11px] font-extrabold px-3 py-1 rounded-full shadow-sm tracking-wide">BEI NAFUU ZAIDI</span>}
+                {!popular && cheapest && <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-white border border-brand-300 text-brand-700 text-[11px] font-extrabold px-3 py-1 rounded-full shadow-sm tracking-wide">LOWEST MONTHLY PRICE</span>}
                 <p className={`font-bold text-[15px] ${popular ? 'text-brand-300' : 'text-ink-900'}`}>{p.name}</p>
                 {p.description && <p className={`text-[12.5px] mt-1 ${popular ? 'text-white/55' : 'text-ink-500'}`}>{p.description}</p>}
                 <div className="mt-3 flex items-baseline gap-1">
                   <span className={`text-[15px] font-semibold ${popular ? 'text-white/60' : 'text-ink-500'}`}>KES</span>
                   <span className="text-4xl font-extrabold tracking-tight">{p.price.toLocaleString()}</span>
-                  <span className={`text-[13px] ${popular ? 'text-white/60' : 'text-ink-500'}`}>/mo</span>
+                  <span className={`text-[13px] ${popular ? 'text-white/60' : 'text-ink-500'}`}>/month</span>
                 </div>
-                <p className={`text-[12px] mt-1.5 ${popular ? 'text-white/50' : 'text-ink-400'}`}>or KES {yearly(p).toLocaleString()}/year — 2 months free</p>
+                <p className={`text-[12px] mt-1.5 ${popular ? 'text-white/50' : 'text-ink-400'}`}>Annual: KES {yearly(p).toLocaleString()}/year (2 months free)</p>
                 <div className={`my-5 border-t ${popular ? 'border-white/15' : 'border-border'}`} />
                 <ul className="space-y-2.5 flex-1">
                   {p.features.slice(0, 6).map((f) => (
@@ -443,14 +440,21 @@ export function LandingPage() {
             <div>
               <p className="font-bold text-[13px] uppercase tracking-wider text-ink-400">Contact</p>
               <ul className="mt-4 space-y-2.5 text-[14px] text-ink-600">
-                <li className="flex items-center gap-2"><Phone size={15} className="text-brand-600" /> 0739039346</li>
-                <li className="flex items-center gap-2"><Mail size={15} className="text-brand-600" /> biz@kinyua.co.ke</li>
+                <li>
+                  <a href="tel:0739039346" className="inline-flex items-center gap-2 transition hover:text-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                    <Phone size={15} className="text-brand-600" /> 0739039346
+                  </a>
+                </li>
+                <li>
+                  <a href="mailto:biz@kinyua.co.ke" className="inline-flex items-center gap-2 transition hover:text-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                    <Mail size={15} className="text-brand-600" /> biz@kinyua.co.ke
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
-          <div className="mt-12 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-ink-400">
+          <div className="mt-12 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-center gap-3 text-[13px] text-ink-400">
             <p>© {new Date().getFullYear()} HESABU HELA. All rights reserved.</p>
-            <p>Made with <span className="text-red-500">♥</span> in Kenya · KES</p>
           </div>
         </div>
       </footer>

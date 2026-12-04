@@ -158,6 +158,18 @@ test('Google OAuth start persists state and nonce hashes and requests PKCE S256'
   assert.ok(flow.authOptions.nonce)
 })
 
+test('Google registration start accepts an intent with no business details', async () => {
+  const flow = createFlow()
+  const result = await flow.service.start({
+    intent: 'register',
+    frontendOrigin: 'https://kinyua.co.ke',
+  })
+
+  assert.equal(result.state.length, 43)
+  assert.equal(flow.persistedState.intent, 'register')
+  assert.equal(flow.persistedState.registration, null)
+})
+
 test('Google callback exchanges the code with PKCE and authenticates verified Google claims', async () => {
   const flow = createFlow()
   const started = await flow.service.start({

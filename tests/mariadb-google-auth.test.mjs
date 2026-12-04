@@ -100,6 +100,33 @@ test('Google registration creates a verified account and session without email O
   assert.equal(state.rollbacks, 0)
 })
 
+test('Google registration creates an onboarding placeholder when business details are absent', async () => {
+  const { database, state } = fakeGoogleDatabase()
+  const auth = createMariaDbAuth(database, {
+    now: () => new Date(fixedNow),
+    createToken: () => 'google-session-token',
+  })
+
+  const result = await auth.authenticateGoogle({
+    googleSub: 'google-sub-no-details',
+    email: 'google.owner@example.test',
+    fullName: 'Google Owner',
+    intent: 'register',
+    registration: null,
+  })
+
+  assert.equal(result.kind, 'authenticated')
+  assert.equal(result.onboardingRequired, true)
+  const businessInsert = state.writes.find(({ sql }) => sql.startsWith('INSERT INTO businesses'))
+  assert.deepEqual(businessInsert.values, [
+    'Google Business (Onboarding)',
+    'general_retail',
+    null,
+    'google.owner@example.test',
+    null,
+  ])
+})
+
 test('Google login authenticates by stable subject and does not create another account', async () => {
   const googleUsers = [{
     id: 11,

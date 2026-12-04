@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 
+export const GOOGLE_ONBOARDING_BUSINESS_NAME = 'Google Business (Onboarding)'
+
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 const EMAIL_OTP_DURATION_MS = 10 * 60 * 1000
@@ -243,9 +245,6 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
           )
           if (emailUsers.length) return { kind: 'email_conflict' }
           if (intent !== 'register') return { kind: 'unknown_identity' }
-          if (!registration?.businessName || !registration?.ownerName) {
-            return { kind: 'invalid_registration' }
-          }
 
           const plans = await tx.select(
             `SELECT * FROM plans WHERE is_active = 1
@@ -257,22 +256,34 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
 
           const startedAt = now()
           const trialEndsAt = new Date(startedAt.getTime() + TRIAL_DURATION_MS)
+          const businessName = typeof registration?.businessName === 'string' && registration.businessName.trim()
+             ? registration.businessName.trim()
+             : GOOGLE_ONBOARDING_BUSINESS_NAME
+          const ownerName = typeof registration?.ownerName === 'string' && registration.ownerName.trim()
+             ? registration.ownerName.trim()
+             : fullName
+          const phone = typeof registration?.phone === 'string' ? registration.phone.trim() : ''
+          const businessType = typeof registration?.businessType === 'string' && registration.businessType.trim()
+             ? registration.businessType.trim()
+             : 'general_retail'
+          const location = typeof registration?.location === 'string' ? registration.location.trim() : ''
+          const onboardingRequired = businessName === GOOGLE_ONBOARDING_BUSINESS_NAME
           const userResult = await tx.execute(
             `INSERT INTO users
               (email, password_hash, full_name, phone, email_verified, google_sub,
                email_otp_hash, email_otp_expires_at, email_otp_attempts, email_otp_sent_at)
              VALUES (?, NULL, ?, ?, 1, ?, NULL, NULL, 0, NULL)`,
-            [email, fullName || registration.ownerName, registration.phone || null, googleSub]
+             [email, ownerName, phone || null, googleSub]
           )
           const userId = createdId(userResult, 'user')
           const created = await createOwnerBusiness(tx, {
             userId,
             email,
-            businessName: registration.businessName,
-            ownerName: registration.ownerName,
-            phone: registration.phone,
-            businessType: registration.businessType,
-            location: registration.location,
+             businessName,
+             ownerName,
+             phone,
+             businessType,
+             location,
             plan,
             startedAt,
             trialEndsAt,
@@ -284,12 +295,59 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
             token,
             business: created.business,
             registration: true,
+            onboardingRequired,
           }
         })
       } catch (error) {
         if (error?.code === 'DUPLICATE_RECORD') return { kind: 'identity_conflict' }
         throw error
       }
+    },
+
+    async completeGoogleOnboarding({ userId, businessId, businessName, ownerName, phone, businessType, location }) {
+      return database.transaction(async (tx) => {
+        const memberships = await tx.select(
+          `SELECT id FROM business_members
+           WHERE business_id = ? AND user_id = ? AND role = 'owner' AND status = 'active'
+           LIMIT 1 FOR UPDATE`,
+          [businessId, userId]
+        )
+        if (!memberships[0]) return { kind: 'no_membership' }
+        const businesses = await tx.select(
+          'SELECT id, name FROM businesses WHERE id = ? LIMIT 1 FOR UPDATE',
+          [businessId]
+        )
+        if (!businesses[0]) return { kind: 'no_membership' }
+
+        await tx.execute(
+          `UPDATE businesses
+           SET name = ?, business_type = ?, phone = ?, location = ?, updated_at = UTC_TIMESTAMP(3)
+           WHERE id = ?`,
+          [businessName, businessType, phone || null, location || null, businessId]
+        )
+        await tx.execute(
+          `UPDATE business_members
+           SET full_name = ?, phone = ?
+           WHERE business_id = ? AND user_id = ? AND role = 'owner'`,
+          [ownerName, phone || null, businessId, userId]
+        )
+        await tx.execute(
+          `UPDATE users SET full_name = ?, phone = ?
+           WHERE id = ?`,
+          [ownerName, phone || null, userId]
+        )
+        await tx.execute(
+          `UPDATE branches SET name = 'Main Branch', location = ?
+           WHERE business_id = ? AND is_default = 1`,
+          [location || null, businessId]
+        )
+        await writeAudit(tx, businessId, 'auth.google_onboarding', 'businesses', businessId, {
+          businessName,
+          businessType,
+        })
+        const updated = await tx.select('SELECT * FROM businesses WHERE id = ? LIMIT 1', [businessId])
+        return { kind: 'completed', business: updated[0] ?? null }
+      })
     },
 
     async linkGoogleIdentity({ userId, sessionId, googleSub, email }) {

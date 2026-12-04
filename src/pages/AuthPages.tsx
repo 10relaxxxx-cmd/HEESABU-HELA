@@ -3,7 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { ArrowRight, ShieldCheck, Smartphone, CreditCard, CheckCircle2, Loader2, ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, Phone, User, Building2, MapPin, Headphones, BadgeCheck, RefreshCw, WifiOff } from 'lucide-react'
+import { ArrowRight, ShieldCheck, Smartphone, CreditCard, CheckCircle2, Loader2, ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, Phone, User, Building2, MapPin, Headphones, RefreshCw, WifiOff } from 'lucide-react'
 import { Button, Input, Field, Select } from '@/components/ui'
 import { api } from '@/lib/api'
 import { clearToken, setToken } from '@/lib/auth'
@@ -19,14 +19,6 @@ const registerSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
   businessType: z.string(),
   location: z.string().optional(),
-})
-
-const googleRegisterSchema = registerSchema.pick({
-  businessName: true,
-  ownerName: true,
-  phone: true,
-  businessType: true,
-  location: true,
 })
 
 const loginSchema = z.object({
@@ -54,6 +46,17 @@ const BENEFITS = [
   { icon: CreditCard, title: 'Sell from day one', desc: 'Point of sale, inventory ledger, credit tracking and reports.' },
 ]
 
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 48 48" className="h-[18px] w-[18px]">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.14-3.09-.36-4.55H24v9.02h12.94c-.58 2.96-2.23 5.48-4.7 7.18l7.3 5.67c4.27-3.94 6.74-9.75 6.74-17.32z" />
+      <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.76 24c0-1.59.27-3.13.77-4.59l-7.98-6.19A23.99 23.99 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.78l-7.3-5.67c-2.02 1.35-4.6 2.15-8.61 2.15-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  )
+}
+
 export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   const navigate = useNavigate()
   const toast = useToast()
@@ -63,12 +66,12 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   const [verificationCode, setVerificationCode] = useState('')
   const [isVerifying, setIsVerifying] = useState(false)
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
+  const [resendSeconds, setResendSeconds] = useState(0)
 
   const isRegister = mode === 'register'
   const {
     register,
     handleSubmit,
-    getValues,
     formState: { errors, isSubmitting },
   } = useForm<RegisterForm | LoginForm>({
     resolver: zodResolver(isRegister ? registerSchema : loginSchema),
@@ -92,8 +95,13 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
 
     clearToken()
     setIsGoogleLoading(true)
-    void api.get<{ business: { name: string } }>('/auth/google/session')
-      .then(({ business }) => {
+    void api.get<{ business: { name: string }; onboardingRequired: boolean }>('/auth/google/session')
+      .then(({ business, onboardingRequired }) => {
+        if (onboardingRequired) {
+          toast('success', 'Google verified. Complete your business details to continue.')
+          navigate('/business-onboarding', { replace: true })
+          return
+        }
         toast('success', `Welcome to ${business.name}.`)
         navigate('/app', { replace: true })
       })
@@ -103,24 +111,17 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
       .finally(() => setIsGoogleLoading(false))
   }, [navigate, toast])
 
+  useEffect(() => {
+    if (resendSeconds === 0) return
+    const timer = window.setTimeout(() => {
+      setResendSeconds((seconds) => Math.max(0, seconds - 1))
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [resendSeconds])
+
   async function startGoogleAuth() {
     setServerError(null)
-    let body: Record<string, string> = { intent: isRegister ? 'register' : 'login' }
-    if (isRegister) {
-      const parsed = googleRegisterSchema.safeParse(getValues())
-      if (!parsed.success) {
-        setServerError(parsed.error.issues[0]?.message ?? 'Enter your business details to continue.')
-        return
-      }
-      body = {
-        ...body,
-        businessName: parsed.data.businessName,
-        ownerName: parsed.data.ownerName,
-        phone: parsed.data.phone.replace(/[\s-]/g, ''),
-        businessType: parsed.data.businessType,
-        location: parsed.data.location ?? '',
-      }
-    }
+    const body: Record<string, string> = { intent: isRegister ? 'register' : 'login' }
 
     setIsGoogleLoading(true)
     try {
@@ -157,6 +158,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
         })
         if (res.requiresEmailVerification) {
           setVerificationEmail(res.email ?? v.email)
+          setResendSeconds(60)
           setServerError(null)
           toast('success', 'A verification code has been sent to your email.')
           return
@@ -212,6 +214,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
     try {
       const result = await api.post<{ message: string }>('/auth/resend-email-otp', { email: verificationEmail })
       setServerError(null)
+      setResendSeconds(60)
       toast('success', result.message)
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Could not resend the verification code.')
@@ -221,251 +224,416 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   }
 
   const f = errors as Record<string, { message?: string }>
+  const resendLabel = resendSeconds > 0
+    ? `Resend available in 0:${String(resendSeconds).padStart(2, '0')}`
+    : 'Resend code'
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-900">
-      <header className="h-[68px] bg-white/95 border-b border-slate-100 flex items-center px-4 sm:px-8">
-        <Link to="/" className="inline-flex items-center gap-2 text-emerald-700">
-          <img src="/logo-icon.png" alt="" className="h-9 w-auto" />
-          <span className="hidden sm:block font-extrabold text-[15px] tracking-tight">HESABU HELA</span>
-        </Link>
-        <div className="ml-auto">
-          {isRegister ? (
-            <Link to="/signin" className="inline-flex h-10 items-center gap-1.5 px-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg">
-              <ArrowLeft size={16} /> Back to sign in
-            </Link>
-          ) : (
-            <Link to="/" className="inline-flex h-10 items-center gap-1.5 px-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 rounded-lg">
-              <ArrowLeft size={16} /> Back to home
-            </Link>
-          )}
-        </div>
-      </header>
+    <div className="min-h-[100svh] overflow-x-hidden bg-[#f6faf8] text-slate-900 lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)]">
+      <aside className="relative hidden min-h-[100svh] overflow-hidden bg-[#063e2e] px-10 py-9 text-white lg:flex lg:flex-col lg:justify-between xl:px-16 xl:py-12">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-36 -top-32 h-[34rem] w-[34rem] rounded-full bg-emerald-400/15 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-48 -left-40 h-[30rem] w-[30rem] rounded-full border border-emerald-200/10" />
+        <div aria-hidden="true" className="pointer-events-none absolute bottom-[-8rem] left-[-6rem] h-[26rem] w-[26rem] rounded-full border border-emerald-200/10" />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 lg:grid lg:grid-cols-[40%_60%] lg:gap-10 lg:items-start">
-        <aside className="relative overflow-hidden rounded-2xl bg-[#0f172a] text-white p-6 sm:p-8 shadow-xl lg:sticky lg:top-24">
-          <div className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-emerald-500/20 blur-3xl" />
-          <div className="relative">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-emerald-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Subscription billing
-              </span>
-              <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-bold text-white/70">Server-confirmed access</span>
-            </div>
-            <h1 className="mt-5 text-3xl sm:text-[40px] leading-[1.12] font-extrabold tracking-tight">
-              {isRegister ? 'Build your business.' : 'Welcome back.'}
+        <div className="relative z-10">
+          <Link to="/" className="inline-flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg shadow-emerald-950/20">
+              <img src="/logo-icon.png" alt="" className="h-full w-full object-contain" />
+            </span>
+            <span>
+              <span className="block text-base font-black tracking-[0.12em] text-white">HESABU HELA</span>
+              <span className="mt-0.5 block text-[10px] font-semibold tracking-[0.22em] text-emerald-200/80">SELL · TRACK · GROW</span>
+            </span>
+          </Link>
+
+          <div className="mt-20 max-w-xl xl:mt-24">
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200/20 bg-white/[0.07] px-3.5 py-2 text-xs font-semibold text-emerald-100">
+              <span className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_14px_rgba(110,231,183,0.8)]" />
+              A clearer way to run your business
+            </span>
+            <h1 className="mt-7 text-[clamp(2.5rem,4.2vw,4.25rem)] font-bold leading-[1.04] tracking-[-0.045em]">
+              {isRegister ? 'Start with a clearer picture.' : 'Good to have you back.'}
             </h1>
-            <p className="mt-1 text-2xl sm:text-[28px] leading-tight font-extrabold text-emerald-400">
-              {isRegister ? 'Own every number.' : 'Pick up where you left off.'}
-            </p>
-            <p className="mt-3 text-sm sm:text-[15px] leading-relaxed text-slate-300">
+            <p className="mt-5 max-w-lg text-base leading-7 text-emerald-50/75">
               {isRegister
-                ? 'Set up your shop in under a minute and get 30 days of full access.'
-                : 'Sign in to your dashboard and keep selling.'}
+                ? 'Bring sales, stock and customer balances together in one calm, simple workspace.'
+                : 'Pick up where you left off and keep every part of your business moving.'}
             </p>
-            <div className="mt-6 space-y-3">
+
+            <div className="mt-9 space-y-4">
               {(isRegister ? BENEFITS : [
-                { icon: RefreshCw, title: 'Sync every sale', desc: 'Sales stay current across counters and branches.' },
-                { icon: WifiOff, title: 'Sell without interruption', desc: 'Fast local operations with reliable server sync.' },
-              ]).map((b) => (
-                <div key={b.title} className="flex items-center gap-3">
-                  <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
-                    <b.icon size={17} className="text-emerald-300" />
+                { icon: RefreshCw, title: 'Stay in sync', desc: 'Keep sales and stock aligned across your team.' },
+                { icon: WifiOff, title: 'Keep work moving', desc: 'A straightforward workspace for everyday selling.' },
+              ]).map((benefit) => (
+                <div key={benefit.title} className="flex items-center gap-3.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-100/10 bg-white/[0.08] text-emerald-200">
+                    <benefit.icon size={18} />
                   </span>
-                  <div>
-                    <p className="text-sm font-bold">{b.title}</p>
-                    <p className="text-xs text-slate-400 mt-0.5">{b.desc}</p>
-                  </div>
+                  <span>
+                    <span className="block text-sm font-semibold text-white">{benefit.title}</span>
+                    <span className="mt-0.5 block text-xs leading-5 text-emerald-50/60">{benefit.desc}</span>
+                  </span>
                 </div>
               ))}
             </div>
           </div>
-        </aside>
+        </div>
 
-        <div className="mt-5 lg:mt-0">
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_12px_30px_rgba(15,23,42,0.08)] p-5 sm:p-8 animate-fade-up">
-            <div className="flex items-start justify-between gap-4">
+        <div className="relative z-10 grid grid-cols-[1fr_auto] items-end gap-8">
+          <div className="max-w-md rounded-3xl border border-white/10 bg-white/[0.07] p-5 shadow-2xl shadow-emerald-950/10 backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-2xl sm:text-[30px] leading-tight font-extrabold tracking-tight text-slate-900">
-                  {isRegister ? 'Register your business' : 'Sign in'}
-                </h2>
-                <p className="mt-2 text-sm text-slate-500">
-                  {isRegister ? 'Start your 30-day free trial — no card required.' : 'Enter your credentials to open your sales register.'}
-                </p>
+                <p className="text-sm font-semibold text-white">Your business, in one view</p>
+                <p className="mt-1 text-xs text-emerald-50/60">Sales · Stock · Customers</p>
               </div>
-              <span className="hidden sm:inline-flex shrink-0 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-extrabold text-emerald-800">POS v2.4</span>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-300/15 text-emerald-200">
+                <CreditCard size={17} />
+              </span>
             </div>
+            <div aria-hidden="true" className="mt-5 flex h-[4.5rem] items-end gap-2">
+              {[34, 52, 43, 68, 56, 82, 70, 96, 76, 100, 84, 94].map((height, index) => (
+                <span
+                  key={index}
+                  className={`flex-1 rounded-t-md ${index === 9 ? 'bg-emerald-200' : 'bg-emerald-100/25'}`}
+                  style={{ height: `${height}%` }}
+                />
+              ))}
+            </div>
+            <div aria-hidden="true" className="mt-3 flex justify-between border-t border-white/10 pt-3 text-[10px] font-medium text-emerald-50/55">
+              <span>Clear records</span><span>Confident decisions</span>
+            </div>
+          </div>
+          <p className="hidden max-w-[9rem] text-right text-xs leading-5 text-emerald-50/55 xl:block">
+            Built for the people behind every growing business.
+          </p>
+        </div>
+      </aside>
 
-            {serverError && (
-              <div className="mt-5 flex items-start gap-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
-                <span className="font-bold">!</span> {serverError}
-              </div>
-            )}
-            {verificationEmail ? (
-              <div className="mt-6 space-y-4">
-                <p className="text-sm text-slate-600">
-                  Enter the six-digit code sent to <strong>{verificationEmail}</strong>. The code expires after 10 minutes.
+      <div className="relative min-h-[100svh] overflow-x-hidden lg:flex lg:flex-col lg:items-center lg:justify-center lg:px-8 xl:px-12">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-20 top-0 h-56 w-56 rounded-full bg-emerald-100/70 blur-3xl lg:hidden" />
+        <header className="relative z-10 bg-gradient-to-br from-[#07543d] via-[#047857] to-[#0b6b4c] px-5 pb-11 pt-5 text-white lg:hidden">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-64 w-64 rounded-full border border-white/10" />
+          <div aria-hidden="true" className="pointer-events-none absolute -right-2 -top-16 h-48 w-48 rounded-full border border-white/10" />
+          <div className="relative flex items-center justify-between gap-3">
+            <Link to="/" className="inline-flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-md">
+                <img src="/logo-icon.png" alt="" className="h-full w-full object-contain" />
+              </span>
+              <span className="text-sm font-black tracking-[0.1em]">HESABU HELA</span>
+            </Link>
+            <Link to="/" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
+              <ArrowLeft size={15} /> Home
+            </Link>
+          </div>
+          <div className="relative mt-7 max-w-md">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-100/75">
+              {isRegister ? 'Make room to grow' : 'Your business is in good hands'}
+            </p>
+            <h1 className="mt-2 text-[1.75rem] font-bold leading-tight tracking-[-0.035em]">
+              {isRegister ? 'Start with a clearer picture.' : 'Welcome back.'}
+            </h1>
+            <p className="mt-2 max-w-sm text-sm leading-5 text-emerald-50/75">
+              {isRegister ? 'Sales, stock and customer balances — together at last.' : 'Sign in and keep your business moving.'}
+            </p>
+          </div>
+        </header>
+
+        <main className="relative z-10 mx-auto w-full max-w-[540px] px-4 pb-6 sm:px-6 lg:mx-0 lg:max-w-none lg:px-0 lg:py-10">
+          <div className="-mt-5 sm:-mt-6 lg:mt-0">
+            <div className="mb-5 hidden justify-end lg:flex">
+              <Link to="/" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/20">
+                <ArrowLeft size={16} /> Back to home
+              </Link>
+            </div>
+            <section className="rounded-[1.65rem] border border-slate-200/80 bg-white p-5 shadow-[0_20px_60px_rgba(15,55,39,0.10)] sm:p-8 lg:p-9">
+              <div className="mb-6">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">
+                  {verificationEmail ? 'Email verification' : isRegister ? 'Create your workspace' : 'Secure sign in'}
                 </p>
-                <form onSubmit={submitEmailCode} className="space-y-4">
-                  <Field label="Email verification code">
-                    <Input
-                      className="h-12 border-slate-300 bg-slate-50 text-center text-lg tracking-[0.4em]"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      value={verificationCode}
-                      onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                      required
-                    />
-                  </Field>
-                  <Button type="submit" className="w-full h-12 !rounded-lg !bg-emerald-700 !text-white" disabled={isVerifying || verificationCode.length !== 6}>
-                    {isVerifying ? <><Loader2 size={17} className="animate-spin" /> Checking code…</> : <>Verify email <ArrowRight size={17} /></>}
-                  </Button>
-                </form>
-                <Button type="button" className="w-full" disabled={isVerifying} onClick={resendEmailCode}>
-                  Resend verification code
-                </Button>
-                <button type="button" className="w-full text-sm text-slate-500 hover:text-slate-800" onClick={() => {
-                  setVerificationEmail(null)
-                  setVerificationCode('')
-                  setServerError(null)
-                }}>
-                  Back to sign in or registration
-                </button>
+                <h2 className="mt-2 text-[1.7rem] font-bold leading-tight tracking-[-0.04em] text-slate-950 sm:text-3xl">
+                  {verificationEmail ? 'Check your inbox' : isRegister ? 'Register your business' : 'Welcome back'}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  {verificationEmail
+                    ? 'A six-digit code is on its way. Enter it below to verify your email.'
+                    : isRegister
+                      ? 'Start your 30-day free trial. No card required.'
+                      : 'Sign in to your HESABU HELA workspace.'}
+                </p>
               </div>
-            ) : (
-            <>
-            <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
-              {isRegister && (
-                <>
-                  <Field label="Business name" error={f.businessName?.message}>
-                    <div className="relative">
-                      <Building2 size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <Input className="h-12 pl-10 border-slate-300 bg-slate-50 focus:bg-white" placeholder="e.g. Pwani Fresh Mart" autoComplete="organization" {...register('businessName')} />
+
+              {serverError && (
+                <div role="alert" aria-live="polite" className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-5 text-red-800">
+                  <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-100 text-xs font-bold">!</span>
+                  <span>{serverError}</span>
+                </div>
+              )}
+
+              {verificationEmail ? (
+                <div>
+                  <div className="mb-5 rounded-xl border border-emerald-100 bg-emerald-50/70 px-4 py-3.5">
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-emerald-700 shadow-sm">
+                        <Mail size={18} />
+                      </span>
+                      <p className="min-w-0 pt-0.5 text-sm leading-5 text-emerald-950">
+                        We sent a code to <strong className="break-all font-semibold">{verificationEmail}</strong>.
+                        <span className="mt-1 block text-xs text-emerald-800/75">It expires in 10 minutes.</span>
+                      </p>
                     </div>
-                  </Field>
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <Field label="Your full name" error={f.ownerName?.message}>
-                      <div className="relative">
-                        <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <Input className="h-12 pl-10 border-slate-300 bg-slate-50 focus:bg-white" placeholder="e.g. Asha Mwangi" autoComplete="name" {...register('ownerName')} />
-                      </div>
-                    </Field>
-                    <Field label="Phone (M-Pesa)" error={f.phone?.message}>
-                      <div className="relative">
-                        <Phone size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <Input className="h-12 pl-10 border-slate-300 bg-slate-50 focus:bg-white" placeholder="0712 345 678" inputMode="tel" autoComplete="tel" {...register('phone')} />
-                      </div>
-                    </Field>
                   </div>
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <Field label="Business type">
-                      <Select className="h-12 border-slate-300 bg-slate-50 focus:bg-white" {...register('businessType')}>
-                        {BUSINESS_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                      </Select>
+                  <form onSubmit={submitEmailCode} className="space-y-4">
+                    <Field label="Six-digit verification code">
+                      <Input
+                        className="!h-14 border-slate-200 bg-slate-50 text-center text-2xl font-semibold tracking-[0.65em] focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        value={verificationCode}
+                        onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                        aria-label="Six-digit email verification code"
+                        required
+                      />
                     </Field>
-                    <Field label="Location (optional)">
+                    <Button type="submit" className="h-12 w-full !rounded-xl !bg-emerald-700 !text-white shadow-md shadow-emerald-900/10 transition hover:!bg-emerald-800 focus-visible:!ring-4 focus-visible:!ring-emerald-700/20" disabled={isVerifying || verificationCode.length !== 6}>
+                      {isVerifying ? <><Loader2 size={17} className="animate-spin" /> Checking code…</> : <>Verify email <ArrowRight size={17} /></>}
+                    </Button>
+                  </form>
+                  <button
+                    type="button"
+                    className="mt-4 min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={isVerifying || resendSeconds > 0}
+                    onClick={resendEmailCode}
+                  >
+                    {isVerifying ? 'Sending code…' : resendLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className="mt-2 min-h-10 w-full rounded-lg px-3 text-sm font-medium text-slate-500 transition hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15"
+                    onClick={() => {
+                      setVerificationEmail(null)
+                      setVerificationCode('')
+                      setResendSeconds(0)
+                      setServerError(null)
+                    }}
+                  >
+                    Back to sign in or registration
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+                    {isRegister && (
+                      <>
+                        <Field label="Business name" error={f.businessName?.message}>
+                          <div className="relative">
+                            <Building2 aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <Input className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="e.g. Pwani Fresh Mart" autoComplete="organization" {...register('businessName')} />
+                          </div>
+                        </Field>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          <Field label="Your full name" error={f.ownerName?.message}>
+                            <div className="relative">
+                              <User aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                              <Input className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="e.g. Asha Mwangi" autoComplete="name" {...register('ownerName')} />
+                            </div>
+                          </Field>
+                          <Field label="Phone (M-Pesa)" error={f.phone?.message}>
+                            <div className="relative">
+                              <Phone aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                              <Input className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="0712 345 678" inputMode="tel" autoComplete="tel" {...register('phone')} />
+                            </div>
+                          </Field>
+                        </div>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          <Field label="Business type">
+                            <Select className="!h-12 rounded-xl border-slate-200 bg-slate-50 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" {...register('businessType')}>
+                              {BUSINESS_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </Select>
+                          </Field>
+                          <Field label="Location (optional)">
+                            <div className="relative">
+                              <MapPin aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                              <Input className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="e.g. Mombasa" autoComplete="address-level2" {...register('location')} />
+                            </div>
+                          </Field>
+                        </div>
+                      </>
+                    )}
+
+                    <Field label="Email address" error={f.email?.message}>
                       <div className="relative">
-                        <MapPin size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <Input className="h-12 pl-10 border-slate-300 bg-slate-50 focus:bg-white" placeholder="e.g. Mombasa" {...register('location')} />
+                        <Mail aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <Input type="email" className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="you@business.co.ke" autoComplete="email" {...register('email')} />
                       </div>
                     </Field>
+                    <Field label="Password" error={f.password?.message} hint={isRegister ? 'Use at least 6 characters.' : undefined}>
+                      <div className="relative">
+                        <LockKeyhole aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <Input type={showPassword ? 'text' : 'password'} className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 pr-12 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="Enter your password" autoComplete={isRegister ? 'new-password' : 'current-password'} {...register('password')} />
+                        <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15" aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                    </Field>
+
+                    {!isRegister && (
+                      <div className="flex items-center gap-2 pt-0.5 text-xs text-slate-500">
+                        <ShieldCheck aria-hidden="true" size={16} className="shrink-0 text-emerald-700" />
+                        <span>Your sign-in is protected by a secure session.</span>
+                      </div>
+                    )}
+
+                    <Button type="submit" className="h-12 w-full !rounded-xl !bg-emerald-700 !text-[15px] !font-semibold !text-white shadow-md shadow-emerald-900/10 transition hover:!bg-emerald-800 focus-visible:!ring-4 focus-visible:!ring-emerald-700/20" disabled={isSubmitting || isGoogleLoading}>
+                      {isSubmitting ? (
+                        <><Loader2 size={17} className="animate-spin" /> {isRegister ? 'Creating your business…' : 'Signing in…'}</>
+                      ) : isRegister ? (
+                        <>Create your account <ArrowRight size={17} /></>
+                      ) : (
+                        <>Sign in <ArrowRight size={17} /></>
+                      )}
+                    </Button>
+                  </form>
+                  <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    <span className="h-px flex-1 bg-slate-200" />
+                    or continue with
+                    <span className="h-px flex-1 bg-slate-200" />
                   </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-12 w-full !rounded-xl !border-slate-200 !text-sm !font-semibold text-slate-700 transition hover:!border-slate-300 hover:!bg-slate-50 focus-visible:!ring-4 focus-visible:!ring-emerald-700/15"
+                    disabled={isGoogleLoading || isSubmitting}
+                    onClick={startGoogleAuth}
+                  >
+                    {isGoogleLoading
+                      ? <><Loader2 size={17} className="animate-spin" /> Connecting to Google…</>
+                      : <><GoogleMark /> Continue with Google</>}
+                  </Button>
                 </>
               )}
 
-              <Field label="Email address" error={f.email?.message}>
-                <div className="relative">
-                  <Mail size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <Input type="email" className="h-12 pl-10 border-slate-300 bg-slate-50 focus:bg-white" placeholder="you@business.co.ke" autoComplete="email" {...register('email')} />
-                </div>
-              </Field>
-              <Field label="Password" error={f.password?.message} hint={isRegister ? 'At least 6 characters.' : undefined}>
-                <div className="relative">
-                  <LockKeyhole size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <Input type={showPassword ? 'text' : 'password'} className="h-12 pl-10 pr-11 border-slate-300 bg-slate-50 focus:bg-white" placeholder="••••••••" autoComplete={isRegister ? 'new-password' : 'current-password'} {...register('password')} />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700" aria-label={showPassword ? 'Hide password' : 'Show password'}>
-                    {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
-                  </button>
-                </div>
-              </Field>
-
-              {!isRegister && (
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <label className="flex items-center gap-2 text-sm text-slate-700">
-                    <input type="checkbox" defaultChecked className="w-4 h-4 rounded accent-emerald-600" />
-                    Remember this counter
-                  </label>
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
-                    <BadgeCheck size={14} className="text-emerald-600" /> 256-bit SSL
-                  </span>
+              {!verificationEmail && (
+                <div className="mt-6 border-t border-slate-100 pt-5 text-center text-sm text-slate-500">
+                  {isRegister ? (
+                    <>Already have an account? <Link to="/signin" className="font-semibold text-emerald-800 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15">Sign in</Link></>
+                  ) : (
+                    <>New to HESABU HELA? <Link to="/signup" className="font-semibold text-emerald-800 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15">Register your business</Link></>
+                  )}
                 </div>
               )}
-
-              <Button type="submit" className="w-full h-12 !rounded-lg !bg-emerald-700 !text-white text-[15px] hover:!bg-emerald-800 shadow-lg" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <><Loader2 size={17} className="animate-spin" /> {isRegister ? 'Creating your business…' : 'Signing in…'}</>
-                ) : isRegister ? (
-                  <>Start free trial <ArrowRight size={17} /></>
-                ) : (
-                  <>Sign in to POS <ArrowRight size={17} /></>
-                )}
-              </Button>
-            </form>
-            <div className="my-5 flex items-center gap-3 text-xs font-semibold text-slate-400">
-              <span className="h-px flex-1 bg-slate-200" />
-              or continue with
-              <span className="h-px flex-1 bg-slate-200" />
-            </div>
-            <Button
-              type="button"
-              className="w-full h-12 !rounded-lg border border-slate-300 !bg-white !text-slate-800 hover:!bg-slate-50"
-              disabled={isGoogleLoading || isSubmitting}
-              onClick={startGoogleAuth}
-            >
-              {isGoogleLoading
-                ? <><Loader2 size={17} className="animate-spin" /> Connecting to Google…</>
-                : <><span className="font-extrabold text-base text-blue-600">G</span> Continue with Google</>}
-            </Button>
-            </>
-            )}
-
-            {!verificationEmail && <div className="mt-5 text-center text-sm text-slate-500">
-              {isRegister ? (
-                <>Already have an account? <Link to="/signin" className="font-bold text-emerald-700 hover:underline">Sign in</Link></>
-              ) : (
-                <>New to HESABU HELA? <Link to="/signup" className="font-bold text-emerald-700 hover:underline">Register your business</Link></>
+              {isRegister && !verificationEmail && (
+                <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs leading-5 text-slate-500">
+                  <CheckCircle2 size={15} className="shrink-0 text-emerald-700" />
+                  Your information stays private to your business.
+                </p>
               )}
-            </div>}
-            {isRegister && !verificationEmail && (
-              <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400 mt-4">
-                <CheckCircle2 size={14} className="text-emerald-600" /> Your data stays private to your business
-              </p>
-            )}
-          </div>
+            </section>
 
-          <div className="mt-4 rounded-xl bg-slate-100 p-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
-                <Headphones size={20} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-slate-800">Need help?</p>
-                <p className="text-xs text-slate-500 truncate">Nairobi Help Desk: 0739 039 346</p>
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/80 px-4 py-3 shadow-sm sm:px-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+                  <Headphones size={19} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800">Need a hand?</p>
+                  <p className="truncate text-xs text-slate-500">Nairobi Help Desk · 0739 039 346</p>
+                </div>
               </div>
+              <a href="tel:0739039346" className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/20">
+                <Phone size={14} /> Call
+              </a>
             </div>
-            <a href="tel:0739039346" className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-xs font-bold text-emerald-700 shadow-sm">
-              <Phone size={14} /> Call Desk
-            </a>
+            <p className="mt-5 pb-2 text-center text-[11px] font-medium text-slate-400">
+              © {new Date().getFullYear()} HESABU HELA · <a href="mailto:biz@kinyua.co.ke" className="underline-offset-2 hover:text-emerald-800 hover:underline">biz@kinyua.co.ke</a>
+            </p>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
+    </div>
+  )
+}
 
-      <footer className="py-5 text-center text-[11px] font-semibold text-slate-400 border-t border-slate-100 bg-white">
-        © {new Date().getFullYear()} HESABU HELA · biz@kinyua.co.ke · 0739039346
-      </footer>
+export function BusinessOnboardingPage() {
+  const navigate = useNavigate()
+  const toast = useToast()
+  const [loadingSession, setLoadingSession] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [serverError, setServerError] = useState<string | null>(null)
+  const [form, setForm] = useState({
+    businessName: '',
+    ownerName: '',
+    phone: '',
+    businessType: 'retail_shop',
+    location: '',
+  })
+
+  useEffect(() => {
+    void api.get<{ business: { name: string }; onboardingRequired: boolean }>('/auth/google/session')
+      .then(({ onboardingRequired }) => {
+        if (!onboardingRequired) navigate('/app', { replace: true })
+      })
+      .catch(() => navigate('/signin', { replace: true }))
+      .finally(() => setLoadingSession(false))
+  }, [navigate])
+
+  async function submitOnboarding(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setServerError(null)
+    setSaving(true)
+    try {
+      await api.post('/auth/google/onboarding', form)
+      toast('success', 'Business details saved.')
+      navigate('/app', { replace: true })
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Could not save business details.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loadingSession) {
+    return (
+      <div className="flex min-h-[100svh] items-center justify-center bg-[#f6faf8]">
+        <Loader2 className="animate-spin text-emerald-700" aria-label="Loading" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-[100svh] items-center justify-center bg-[#f6faf8] px-4 py-10">
+      <main className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
+        <h1 className="text-2xl font-bold text-slate-900">Complete your business details</h1>
+        <p className="mt-2 text-sm text-slate-500">Your Google identity is verified. Add these details before opening the POS dashboard.</p>
+        {serverError && <div className="mt-5 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{serverError}</div>}
+        <form onSubmit={submitOnboarding} className="mt-6 space-y-4">
+          <Field label="Business name">
+            <Input required minLength={2} maxLength={191} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Pwani Fresh Mart" />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Your full name">
+              <Input required minLength={2} maxLength={191} value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} />
+            </Field>
+            <Field label="Phone">
+              <Input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="0712 345 678" inputMode="tel" />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Business type">
+              <Select value={form.businessType} onChange={(e) => setForm({ ...form, businessType: e.target.value })}>
+                {BUSINESS_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
+            </Field>
+            <Field label="Location (optional)">
+              <Input maxLength={191} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="e.g. Mombasa" />
+            </Field>
+          </div>
+          <Button type="submit" disabled={saving} className="h-12 w-full !rounded-xl !bg-emerald-700 !text-white">
+            {saving ? <><Loader2 size={17} className="animate-spin" /> Saving details…</> : <>Continue to dashboard <ArrowRight size={17} /></>}
+          </Button>
+        </form>
+      </main>
     </div>
   )
 }

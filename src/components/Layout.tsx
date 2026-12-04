@@ -81,6 +81,10 @@ export function AppLayout() {
     api.get<AppNotification[]>('/notifications').then(setNotifs).catch(() => {})
   }, [business])
 
+  if (!loading && business?.name === 'Google Business (Onboarding)') {
+    return <Navigate to="/business-onboarding" replace />
+  }
+
   if (!loading && business && restricted && !allowedWhileRestricted) {
     return <Navigate to="/app/subscription" replace />
   }
