@@ -371,5 +371,7 @@ timestamps before treating Nairobi-day reports as production-verified.
 The held-out synthetic evaluation set contains 16 cases. To test the actual
 configured provider, explicitly run `node --env-file-if-exists=.env scripts/evaluate-assistant.mjs --run-provider`;
 this may incur provider charges. The script sends synthetic requests only and
-reports pass/fail without opening a database. Prompt examples are not trained model
+reports pass/fail without opening a database. For an explicit Groq free-plan
+evaluation and cPanel staging workflow, see [Groq and cPanel setup](./Groq-cPanel-Setup.md).
+Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
