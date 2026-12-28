@@ -138,7 +138,7 @@ export function SubscriptionPage() {
               <p className="p-5 text-sm text-ink-500">No subscription payments yet. Payments made with M-Pesa will appear here with their Safaricom receipt numbers.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-max text-sm">
                   <thead>
                     <tr className="text-left text-ink-500 border-b border-border">
                       <th className="px-5 py-3 font-medium">Date</th>

@@ -113,7 +113,7 @@ export function PurchasesPage() {
       ) : (
         <Card>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-max text-sm">
               <thead>
                 <tr className="text-left text-ink-500 border-b border-border">
                   <th className="px-5 py-3 font-medium">Reference</th>
@@ -200,25 +200,27 @@ export function PurchasesPage() {
       <Modal open={!!detail} onClose={() => setDetail(null)} title={`Purchase ${detail?.purchase.purchase_reference ?? ''}`}>
         {detail && (
           <div className="space-y-3 text-sm">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <p><span className="text-ink-500">Supplier:</span> {suppliers.find((s) => s.id === detail.purchase.supplier_id)?.business_name ?? '—'}</p>
               <p><span className="text-ink-500">Received:</span> {formatDate(detail.purchase.received_date)}</p>
               <p><span className="text-ink-500">Invoice ref:</span> {detail.purchase.invoice_reference ?? '—'}</p>
               <p><span className="text-ink-500">Payment:</span> <Badge value={detail.purchase.payment_status} /></p>
             </div>
-            <table className="w-full">
-              <thead><tr className="text-left text-ink-500 border-b border-border"><th className="py-2">Product</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Cost</th><th className="py-2 text-right">Total</th></tr></thead>
-              <tbody>
-                {detail.items.map((it, i) => (
-                  <tr key={i} className="border-b border-border last:border-0">
-                    <td className="py-2">{it.product_name}</td>
-                    <td className="py-2 text-right">{Number(it.quantity).toLocaleString()}</td>
-                    <td className="py-2 text-right">{formatKES(it.cost_price)}</td>
-                    <td className="py-2 text-right">{formatKES(it.line_total)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[28rem]">
+                <thead><tr className="text-left text-ink-500 border-b border-border"><th className="py-2">Product</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Cost</th><th className="py-2 text-right">Total</th></tr></thead>
+                <tbody>
+                  {detail.items.map((it, i) => (
+                    <tr key={i} className="border-b border-border last:border-0">
+                      <td className="py-2">{it.product_name}</td>
+                      <td className="py-2 text-right">{Number(it.quantity).toLocaleString()}</td>
+                      <td className="py-2 text-right">{formatKES(it.cost_price)}</td>
+                      <td className="py-2 text-right">{formatKES(it.line_total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="text-right font-bold">Total: {formatKES(detail.purchase.total_amount)}</p>
             {detail.reversals.length > 0 && (
               <div className="border-t border-border pt-3">

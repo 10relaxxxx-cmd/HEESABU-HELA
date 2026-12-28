@@ -25,7 +25,7 @@ export function CreditPage() {
     <div>
       <PageHeader title="Customer Credit" subtitle="Track money owed by customers and follow up on repayments." action={<Button variant="secondary" onClick={exportCSV}><Download size={16} /> Export</Button>} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <Card className="p-5">
           <p className="text-sm text-ink-500 flex items-center gap-1"><HandCoins size={14} /> Total outstanding</p>
           <p className="text-2xl font-bold text-red-600 mt-1">{formatKES(totalOutstanding)}</p>
@@ -48,7 +48,7 @@ export function CreditPage() {
         <Card>
           <CardHeader title="Outstanding balances" />
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-max text-sm">
               <thead>
                 <tr className="text-left text-ink-500 border-b border-border">
                   <th className="px-5 py-3 font-medium">Customer</th>

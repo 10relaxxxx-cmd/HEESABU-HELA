@@ -150,7 +150,7 @@ export function TransfersPage() {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-max text-sm">
                 <thead>
                   <tr className="text-left text-ink-500 border-b border-border bg-ink-50/50">
                     <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide">Product</th>

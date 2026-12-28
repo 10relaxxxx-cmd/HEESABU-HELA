@@ -149,8 +149,8 @@ export function ProductsPage() {
       />
 
       <Card className="mb-4 p-4">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <div className="relative col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="relative sm:col-span-2">
             <Search size={16} className="absolute left-3 top-2.5 text-ink-500" />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, SKU or barcode…" className="pl-9" />
           </div>
@@ -185,7 +185,7 @@ export function ProductsPage() {
       ) : (
         <Card>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-max text-sm">
               <thead>
                 <tr className="text-left text-ink-500 border-b border-border">
                   <th className="px-5 py-3 font-medium">Product</th>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ShoppingCart, Package, Boxes, Tags, ArrowLeftRight, Truck, ShoppingBag,
@@ -64,6 +64,7 @@ export function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notifs, setNotifs] = useState<AppNotification[]>([])
   const [showNotifs, setShowNotifs] = useState(false)
+  const notificationsRef = useRef<HTMLDivElement>(null)
   const [showProfile, setShowProfile] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -81,6 +82,24 @@ export function AppLayout() {
     api.get<AppNotification[]>('/notifications').then(setNotifs).catch(() => {})
   }, [business])
 
+  useEffect(() => {
+    if (!showNotifs) return
+    function closeOnOutsideClick(event: PointerEvent) {
+      if (event.target instanceof Node && !notificationsRef.current?.contains(event.target)) {
+        setShowNotifs(false)
+      }
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setShowNotifs(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [showNotifs])
+
   if (!loading && business?.name === 'Google Business (Onboarding)') {
     return <Navigate to="/business-onboarding" replace />
   }
@@ -97,7 +116,7 @@ export function AppLayout() {
   const trialPct = subscription?.status === 'trial' && left !== null ? Math.min(100, ((30 - left) / 30) * 100) : 100
 
   return (
-    <div className="min-h-screen flex bg-[#f6f7f8]">
+    <div className="min-h-[100dvh] flex bg-[#f6f7f8]">
       {/* Sidebar */}
       <aside className={`fixed inset-y-0 left-0 z-40 w-[260px] bg-sidebar text-white flex flex-col transform transition-transform duration-200 lg:translate-x-0 lg:static ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex items-center gap-3 px-5 h-[68px] border-b border-white/10 shrink-0">
@@ -108,7 +127,7 @@ export function AppLayout() {
             <p className="font-bold text-white leading-tight tracking-tight text-[16px]">HESABU <span className="text-brand-400">HELA</span></p>
             <p className="text-[11px] text-white/50 leading-tight">Sell • Track • Grow</p>
           </div>
-          <button className="ml-auto lg:hidden p-1.5 text-white/70 hover:text-white" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
+          <button className="ml-auto flex h-11 w-11 items-center justify-center text-white/70 hover:text-white lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
             <X size={20} />
           </button>
         </div>
@@ -130,7 +149,7 @@ export function AppLayout() {
                       end={item.to === '/app'}
                       onClick={() => setSidebarOpen(false)}
                       className={({ isActive }) =>
-                        `flex items-center gap-3 px-3 py-2 rounded-lg text-[13.5px] font-medium transition-all duration-150 ${
+                        `flex min-h-11 items-center gap-3 px-3 py-2 rounded-lg text-[13.5px] font-medium transition-all duration-150 ${
                           isActive
                             ? 'bg-brand-500/15 text-brand-300 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.15)]'
                             : 'text-white/60 hover:text-white hover:bg-white/5'
@@ -188,9 +207,9 @@ export function AppLayout() {
       {sidebarOpen && <div className="fixed inset-0 bg-ink-950/50 z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       {/* Main */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="h-[68px] bg-white/85 backdrop-blur border-b border-border flex items-center gap-3 px-4 sm:px-6 sticky top-0 z-20">
-          <button className="lg:hidden p-2 -ml-2 text-ink-600" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+          <button className="lg:hidden flex h-11 w-11 shrink-0 items-center justify-center -ml-2 text-ink-600" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
             <Menu size={22} />
           </button>
 
@@ -214,7 +233,7 @@ export function AppLayout() {
 
           <div className="flex-1" />
 
-          <div className="relative hidden md:block w-72">
+          <div className="relative hidden min-w-0 flex-1 md:block md:max-w-40 lg:max-w-72">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
             <input
               value={search}
@@ -226,18 +245,36 @@ export function AppLayout() {
             <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-ink-400 bg-white border border-ink-200 rounded px-1.5 py-0.5">↵</kbd>
           </div>
 
-          <div className="relative">
-            <button onClick={() => { setShowNotifs((v) => !v); setShowProfile(false) }} className="p-2.5 rounded-lg hover:bg-ink-100 relative transition" aria-label="Notifications">
+          <div className="relative" ref={notificationsRef}>
+            <button
+              type="button"
+              onClick={() => { setShowNotifs((v) => !v); setShowProfile(false) }}
+              className="relative flex h-11 w-11 items-center justify-center rounded-lg hover:bg-ink-100 transition"
+              aria-label="Notifications"
+              aria-haspopup="dialog"
+              aria-expanded={showNotifs}
+              aria-controls="notification-panel"
+            >
               <Bell size={19} className="text-ink-600" />
               {unread > 0 && <span className="absolute top-1.5 right-1.5 min-w-4 h-4 px-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">{unread}</span>}
             </button>
             {showNotifs && (
-              <div className="absolute right-0 mt-2 w-80 bg-white border border-border rounded-2xl shadow-pop z-50 overflow-hidden animate-pop-in">
-                <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+              <div id="notification-panel" role="dialog" aria-label="Notifications" className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] bg-white border border-border rounded-2xl shadow-pop z-50 overflow-hidden animate-pop-in">
+                <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
                   <p className="font-semibold text-sm text-ink-900">Notifications</p>
-                  <button onClick={markAllRead} className="text-xs font-medium text-brand-600 hover:underline">Mark all read</button>
+                  <div className="flex items-center gap-3">
+                    <button onClick={markAllRead} className="text-xs font-medium text-brand-600 hover:underline">Mark all read</button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifs(false)}
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100 hover:text-ink-900"
+                      aria-label="Close notifications"
+                    >
+                      <X size={17} />
+                    </button>
+                  </div>
                 </div>
-                <div className="max-h-80 overflow-y-auto">
+                <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto">
                   {notifs.length === 0 && <p className="px-4 py-8 text-sm text-ink-500 text-center">No notifications yet.</p>}
                   {notifs.map((n) => (
                     <div key={n.id} className={`px-4 py-3 border-b border-border last:border-0 ${n.is_read ? '' : 'bg-brand-50/60'}`}>
@@ -297,7 +334,7 @@ export function AppLayout() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto animate-fade-up">
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto animate-fade-up">
           <Outlet />
         </main>
       </div>

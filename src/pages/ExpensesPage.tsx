@@ -137,7 +137,7 @@ export function ExpensesPage() {
       ) : (
         <Card>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-max text-sm">
               <thead>
                 <tr className="text-left text-ink-500 border-b border-border">
                   <th className="px-5 py-3 font-medium">Date</th>
@@ -180,7 +180,7 @@ export function ExpensesPage() {
               {DEFAULT_CATEGORIES.filter((d) => !categories.some((c) => c.name === d)).map((d) => <option key={d} value={`new:${d}`}>{d} (new)</option>)}
             </Select>
           </Field>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Amount (KES)"><Input type="number" min="0.01" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} /></Field>
             <Field label="Payment method">
               <Select value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value })}>

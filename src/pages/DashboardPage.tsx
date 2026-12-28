@@ -38,7 +38,7 @@ export function DashboardPage() {
             <button
               key={r}
               onClick={() => setRange(r)}
-              className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-all ${range === r ? 'bg-brand-600 text-white shadow-sm' : 'text-ink-600 hover:bg-ink-100'}`}
+              className={`min-h-11 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-all sm:min-h-0 ${range === r ? 'bg-brand-600 text-white shadow-sm' : 'text-ink-600 hover:bg-ink-100'}`}
             >
               {r === 'today' ? 'Today' : r === '7d' ? '7 days' : '30 days'}
             </button>
@@ -69,12 +69,12 @@ export function DashboardPage() {
       )}
 
       {loading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-32" />)}
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <StatCard label="Today's sales" value={formatKES(stats.todaySales)} icon={<Banknote size={21} />} spark={stats.dailySeries.map((d) => d.revenue)} />
             <StatCard label="Revenue (period)" value={formatKES(stats.totalRevenue)} icon={<TrendingUp size={21} />} tint="bg-sky-50 text-sky-600" spark={stats.dailySeries.map((d) => d.revenue)} />
             <StatCard label="Gross profit" value={formatKES(stats.grossProfit)} sub="Revenue minus cost of goods" icon={<TrendingUp size={21} />} tint="bg-violet-50 text-violet-600" />
@@ -144,7 +144,7 @@ export function DashboardPage() {
               <EmptyState title="No transactions yet" message="Sales you process in the Point of Sale will appear here." action={<Link to="/app/pos"><Button>Open Point of Sale</Button></Link>} />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-max text-sm">
                   <thead>
                     <tr className="text-left text-ink-500 border-b border-border bg-ink-50/50">
                       <th className="px-5 py-3 font-semibold text-xs uppercase tracking-wide">Receipt</th>

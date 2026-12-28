@@ -8,7 +8,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'sm' | 'md' | 'lg'
 }
 export function Button({ variant = 'primary', size = 'md', className = '', ...props }: ButtonProps) {
-  const base = 'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/20 active:scale-[0.98]'
+  const base = 'inline-flex min-h-11 items-center justify-center gap-2 font-medium rounded-lg transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/20 active:scale-[0.98] sm:min-h-0'
   const sizes = { sm: 'px-3 py-1.5 text-[13px]', md: 'px-4 py-2 text-sm', lg: 'px-5 py-2.5 text-[15px]' }
   const variants = {
     primary: 'bg-brand-600 text-white shadow-sm hover:bg-brand-700 hover:shadow',
@@ -26,15 +26,15 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
 
 export function CardHeader({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-      <h3 className="font-semibold text-ink-900 text-[15px]">{title}</h3>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-border">
+      <h3 className="min-w-0 font-semibold text-ink-900 text-[15px]">{title}</h3>
       {action}
     </div>
   )
 }
 
 // ---------- Input / Select / Textarea ----------
-const fieldCls = 'w-full h-10 px-3.5 border border-ink-200 rounded-lg text-sm bg-white text-ink-900 placeholder:text-ink-400 shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition'
+const fieldCls = 'w-full h-11 px-3.5 border border-ink-200 rounded-lg text-sm bg-white text-ink-900 placeholder:text-ink-400 shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition sm:h-10'
 
 export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={`${fieldCls} ${className}`} {...props} />
@@ -122,11 +122,11 @@ export function Modal({ open, onClose, title, children, wide }: {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-sm" onClick={onClose}>
       <div
-        className={`bg-white rounded-2xl shadow-pop w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} max-h-[90vh] overflow-y-auto animate-pop-in`}
+        className={`bg-white rounded-2xl shadow-pop w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} max-h-[90dvh] overflow-y-auto overscroll-contain animate-pop-in`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-border sticky top-0 bg-white z-10">
-          <h3 className="font-semibold text-ink-900 text-[15px]">{title}</h3>
+          <h3 className="min-w-0 font-semibold text-ink-900 text-[15px]">{title}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-ink-100 text-ink-500 transition" aria-label="Close">
             <X size={18} />
           </button>
@@ -159,12 +159,12 @@ export function Skeleton({ className = '' }: { className?: string }) {
 // ---------- Page header ----------
 export function PageHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
-      <div>
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight text-ink-900">{title}</h1>
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-6">
+      <div className="min-w-0 flex-1">
+        <h1 className="text-2xl leading-7 font-bold tracking-tight text-ink-900 sm:text-[26px] sm:leading-8">{title}</h1>
         {subtitle && <p className="text-sm text-ink-500 mt-1">{subtitle}</p>}
       </div>
-      {action}
+      {action && <div className="max-w-full">{action}</div>}
     </div>
   )
 }
@@ -180,7 +180,7 @@ export function StatCard({ label, value, sub, icon, tint = 'bg-brand-50 text-bra
         <p className="text-[13px] font-medium text-ink-500 truncate">{label}</p>
         {icon && <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>{icon}</div>}
       </div>
-      <p className="text-[23px] leading-8 font-bold tracking-tight text-ink-900 mt-1 whitespace-nowrap">{value}</p>
+      <p className="break-words text-xl leading-7 font-bold tracking-tight text-ink-900 mt-1 sm:text-[23px] sm:leading-8">{value}</p>
       {sub && <p className="text-xs text-ink-500 mt-0.5 truncate">{sub}</p>}
       {spark && spark.length > 1 && (
         <div className="h-10 mt-2.5 -mb-1">

@@ -46,7 +46,7 @@ export function InventoryPage() {
         action={<button onClick={exportLedger} className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-white border border-border hover:bg-surface"><Download size={16} /> Export ledger</button>}
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <Card className="p-5">
           <p className="text-sm text-ink-500">Total inventory value (at cost)</p>
           <p className="text-2xl font-bold text-ink-900 mt-1">{formatKES(inventoryValue)}</p>
@@ -86,7 +86,7 @@ export function InventoryPage() {
           <EmptyState title="No stock movements yet" message="Stock received, sold, damaged or adjusted will be recorded here with a full audit trail." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-max text-sm">
               <thead>
                 <tr className="text-left text-ink-500 border-b border-border">
                   <th className="px-5 py-3 font-medium">Date</th>

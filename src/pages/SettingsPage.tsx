@@ -73,17 +73,17 @@ export function SettingsPage() {
     <div>
       <PageHeader title="Settings" subtitle="Business profile, tax, receipts and inventory preferences." />
 
-      <div className="grid lg:grid-cols-2 gap-6">
+      <div className="grid min-w-0 lg:grid-cols-2 gap-6">
         <Card>
           <CardHeader title="Business profile" />
           <form onSubmit={saveBusiness} className="p-5 space-y-4">
             <Field label="Business name"><Input required value={bizForm.name} onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })} /></Field>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Phone"><Input value={bizForm.phone} onChange={(e) => setBizForm({ ...bizForm, phone: e.target.value })} /></Field>
               <Field label="Email"><Input type="email" value={bizForm.email} onChange={(e) => setBizForm({ ...bizForm, email: e.target.value })} /></Field>
             </div>
             <Field label="Physical location"><Input value={bizForm.location} onChange={(e) => setBizForm({ ...bizForm, location: e.target.value })} /></Field>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Currency">
                 <Select value={bizForm.currency} onChange={(e) => setBizForm({ ...bizForm, currency: e.target.value })}>
                   <option value="KES">KES — Kenyan Shilling</option>

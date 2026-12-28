@@ -76,7 +76,7 @@ export function ReportsPage() {
           <div className="grid lg:grid-cols-2 gap-4 mb-6">
             <Card>
               <CardHeader title="Profit & Loss" />
-              <div className="p-5 space-y-2">
+              <div className="min-w-0 p-5 space-y-2">
                 {pnlRows.map((r) => (
                   <div key={r.label} className={`flex justify-between text-sm ${r.bold ? 'font-bold text-ink-900 border-t border-border pt-2' : 'text-ink-700'}`}>
                     <span>{r.label}</span>
@@ -128,24 +128,26 @@ export function ReportsPage() {
               <CardHeader title="Slow-moving products" />
               <div className="p-4">
                 {data.slowMovers.length === 0 ? <EmptyState title="No products" message="Add products to see movement analysis." /> : (
-                  <table className="w-full text-sm">
-                    <thead><tr className="text-left text-ink-500 border-b border-border"><th className="py-2 font-medium">Product</th><th className="py-2 font-medium text-right">Sold (period)</th><th className="py-2 font-medium text-right">In stock</th></tr></thead>
-                    <tbody>
-                      {data.slowMovers.map((s) => (
-                        <tr key={s.name} className="border-b border-border last:border-0">
-                          <td className="py-2 font-medium">{s.name}</td>
-                          <td className="py-2 text-right">{s.sold}</td>
-                          <td className="py-2 text-right">{s.stock.toLocaleString()}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[24rem] text-sm">
+                      <thead><tr className="text-left text-ink-500 border-b border-border"><th className="py-2 font-medium">Product</th><th className="py-2 font-medium text-right">Sold (period)</th><th className="py-2 font-medium text-right">In stock</th></tr></thead>
+                      <tbody>
+                        {data.slowMovers.map((s) => (
+                          <tr key={s.name} className="border-b border-border last:border-0">
+                            <td className="py-2 font-medium">{s.name}</td>
+                            <td className="py-2 text-right">{s.sold}</td>
+                            <td className="py-2 text-right">{s.stock.toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             </Card>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-3 gap-4">
             <Card className="p-5">
               <p className="text-sm text-ink-500">Inventory valuation (at cost)</p>
               <p className="text-2xl font-bold text-ink-900 mt-1">{formatKES(data.inventoryVal)}</p>
