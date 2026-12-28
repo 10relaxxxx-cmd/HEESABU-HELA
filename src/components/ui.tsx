@@ -175,24 +175,24 @@ export function StatCard({ label, value, sub, icon, tint = 'bg-brand-50 text-bra
 }) {
   const gid = 'spark-' + label.replace(/[^a-zA-Z0-9]+/g, '-')
   return (
-    <Card className="p-5 overflow-hidden">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] font-medium text-ink-500 truncate">{label}</p>
-        {icon && <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>{icon}</div>}
+    <Card className="p-3 sm:p-5 overflow-hidden">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[13px] font-medium text-ink-500">{label}</p>
+        {icon && <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>{icon}</div>}
       </div>
       <p className="break-words text-xl leading-7 font-bold tracking-tight text-ink-900 mt-1 sm:text-[23px] sm:leading-8">{value}</p>
-      {sub && <p className="text-xs text-ink-500 mt-0.5 truncate">{sub}</p>}
+      {sub && <p className="text-xs text-ink-500 mt-0.5">{sub}</p>}
       {spark && spark.length > 1 && (
         <div className="h-10 mt-2.5 -mb-1">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={spark.map((v, i) => ({ i, v }))} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}>
               <defs>
                 <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#33c725" stopOpacity={0.3} />
-                  <stop offset="100%" stopColor="#33c725" stopOpacity={0.02} />
+                  <stop offset="0%" stopColor="#239a60" stopOpacity={0.3} />
+                  <stop offset="100%" stopColor="#239a60" stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <Area type="monotone" dataKey="v" stroke="#1a8a12" strokeWidth={1.5} fill={`url(#${gid})`} isAnimationActive={false} />
+              <Area type="monotone" dataKey="v" stroke="#075e39" strokeWidth={1.5} fill={`url(#${gid})`} isAnimationActive={false} />
             </AreaChart>
           </ResponsiveContainer>
         </div>

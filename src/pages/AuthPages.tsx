@@ -263,7 +263,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
         <div className="relative z-10">
           <Link to="/" className="inline-flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg shadow-emerald-950/20">
-              <img src="/logo-icon.png" alt="" className="h-full w-full object-contain" />
+              <img src="/brand-mark.png" alt="" className="h-full w-full object-contain" />
             </span>
             <span>
               <span className="block text-base font-black tracking-[0.12em] text-white">HESABU HELA</span>
@@ -342,7 +342,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
           <div className="relative flex items-center justify-between gap-3">
             <Link to="/" className="inline-flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-md">
-                <img src="/logo-icon.png" alt="" className="h-full w-full object-contain" />
+                <img src="/brand-mark.png" alt="" className="h-full w-full object-contain" />
               </span>
               <span className="text-sm font-black tracking-[0.1em]">HESABU HELA</span>
             </Link>

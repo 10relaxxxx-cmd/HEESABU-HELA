@@ -91,3 +91,12 @@ export function subscriptionRestrictionMessage(reason: string | null): string {
       return 'Your subscription period has expired. Renew to restore access.'
   }
 }
+
+// Derive the UI progress from actual dates, including legacy trials.
+export function trialProgress(sub: Subscription | null, now = Date.now()): number {
+  if (sub?.status !== 'trial') return 100
+  const start = Date.parse(sub.created_at ?? '')
+  const end = Date.parse(sub.trial_ends_at ?? '')
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0
+  return Math.min(100, Math.max(0, (now - start) / (end - start) * 100))
+}

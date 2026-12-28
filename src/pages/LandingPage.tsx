@@ -64,19 +64,19 @@ interface LandingStats {
 }
 
 const FEATURES = [
-  { icon: ShoppingCart, title: 'Blazing-fast Point of Sale', desc: 'Barcode scanning, touch-friendly product tiles, split payments (Cash · M-Pesa · credit) and printable receipts.', tint: 'bg-brand-50 text-brand-700' },
+  { icon: ShoppingCart, title: 'Blazing-fast Point of Sale', desc: 'Barcode scanning on supported devices, touch-friendly product tiles, cash, M-Pesa reference or credit recording, and printable receipts.', tint: 'bg-brand-50 text-brand-700' },
   { icon: Boxes, title: 'Inventory you can trust', desc: 'Stock movements are recorded and validated on the server, with an audit history for your team.', tint: 'bg-sky-50 text-sky-700' },
   { icon: Users, title: 'Customer credit & repayments', desc: 'Track customer balances, record repayments and review outstanding credit.', tint: 'bg-violet-50 text-violet-700' },
   { icon: Smartphone, title: 'Subscription management', desc: 'Manage your plan with server-side payment verification. Live Daraja payments are not currently available.', tint: 'bg-amber-50 text-amber-700' },
   { icon: ShieldCheck, title: 'Business-level access', desc: 'Business data is isolated, with audit history available for key inventory and financial operations.', tint: 'bg-teal-50 text-teal-700' },
   { icon: BarChart3, title: 'Reports that drive decisions', desc: 'Daily sales, best sellers, profit margins, expenses, stock valuation — export to CSV or PDF.', tint: 'bg-rose-50 text-rose-700' },
   { icon: Building2, title: 'Multi-branch ready', desc: 'Manage branch operations and review per-branch or consolidated views, subject to your plan.', tint: 'bg-indigo-50 text-indigo-700' },
-  { icon: CreditCard, title: '7-day free trial, no card', desc: 'Full access to every feature for 7 days. Upgrade only when you are convinced.', tint: 'bg-emerald-50 text-emerald-700' },
+  { icon: CreditCard, title: '7-day free trial, no card', desc: 'Try the supported features for 7 days, then choose a plan that fits your business.', tint: 'bg-emerald-50 text-emerald-700' },
 ]
 
 const FAQS = [
-  { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. You can also install it to your home screen for a native-like experience.' },
-  { q: 'What happens after my 7-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, your data stays safe and you can continue with limited access until you are ready.' },
+  { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. Use the browser on your preferred device.' },
+  { q: 'What happens after my 7-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, business features are restricted until you renew or contact support.' },
   { q: 'How does subscription payment work?', a: 'Payment options depend on server configuration. The development simulator is not a real M-Pesa payment, and live Daraja payments are currently disabled.' },
   { q: 'Can I run more than one branch?', a: 'Branch access depends on your plan. Review the current plan details above or contact us if you need help choosing.' },
   { q: 'Is my data safe?', a: 'Every record is scoped to your business, financial operations run in database transactions, and all stock movements are audited.' },
@@ -148,7 +148,7 @@ export function LandingPage() {
       <header className="sticky top-0 z-50 bg-white/90 backdrop-blur border-b border-border">
         <div className="max-w-7xl mx-auto px-5 h-[68px] flex items-center gap-4">
           <div className="flex items-center gap-2.5">
-            <img src="/logo-icon.png" alt="" className="h-9 w-auto" />
+            <img src="/brand-mark.png" alt="" className="h-9 w-9 rounded-lg" />
             <span className="font-extrabold text-lg tracking-tight text-forest">HESABU <span className="text-brand-600">HELA</span></span>
           </div>
           <nav className="hidden xl:flex items-center gap-6 ml-6 text-[14px] font-medium text-ink-600">
@@ -179,38 +179,33 @@ export function LandingPage() {
         )}
       </header>
 
-      {/* ── Hero ── */}
-      <section className="relative isolate overflow-hidden min-h-[540px] lg:min-h-[620px] flex items-center bg-forest">
-        <img src="/hero-shop.jpg" alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
-        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-forest/95 via-forest/80 to-brand-700/45" />
-        <div aria-hidden="true" className="absolute -right-24 top-1/4 h-80 w-80 rounded-full bg-brand-400/20 blur-3xl" />
-        <div aria-hidden="true" className="absolute -left-24 bottom-0 h-72 w-72 rounded-full bg-emerald-300/10 blur-3xl" />
-
-        <div className="relative w-full max-w-7xl mx-auto px-5 py-24 lg:py-28 text-center">
-          <h1 className="text-4xl sm:text-5xl lg:text-[60px] leading-[1.08] font-extrabold tracking-tight text-white">
-            Run your shop like a machine.
-          </h1>
-          <p className="text-lg text-white/80 mt-5 max-w-2xl mx-auto leading-relaxed">
-            HESABU HELA brings sales, inventory, customer credit, purchases, expenses and reports together in one retail workspace.
-          </p>
-          <div className="flex flex-wrap justify-center gap-3 mt-8">
-            <button onClick={() => navigate('/signup')} className="inline-flex items-center gap-2 px-7 py-3.5 bg-brand-500 text-white font-bold rounded-full shadow-lift hover:bg-brand-600 transition text-[15px]">
-              Start your 7-day free trial <ArrowRight size={17} />
-            </button>
-            <a href="#pricing" className="inline-flex items-center gap-2 px-7 py-3.5 bg-white text-forest font-bold rounded-full hover:shadow-lift transition text-[15px]">
-              View pricing
-            </a>
+      {/* Hero */}
+      <section className="bg-[#eff6f1] border-b border-border">
+        <div className="max-w-7xl mx-auto px-5 py-12 sm:py-16 lg:py-20 grid lg:grid-cols-[1fr_0.94fr] gap-10 lg:gap-14 items-center">
+          <div className="max-w-xl">
+            <p className="text-sm font-semibold text-brand-700 mb-4">Point of sale for Kenyan businesses</p>
+            <h1 className="text-[clamp(2.5rem,5vw,4.35rem)] leading-[1.06] font-extrabold tracking-[-0.045em] text-forest">
+              Sell with confidence. <span className="text-brand-600">Know your numbers.</span>
+            </h1>
+            <p className="text-base sm:text-lg text-ink-600 mt-5 leading-relaxed max-w-lg">
+              Manage sales, stock, customer credit and expenses in one simple workspace. Spend less time on the books and more time growing your shop.
+            </p>
+            <div className="flex flex-wrap gap-3 mt-7">
+              <button onClick={() => navigate('/signup')} className="inline-flex items-center gap-2 min-h-12 px-6 py-3 bg-brand-600 text-white font-bold rounded-xl shadow-sm hover:bg-brand-700 transition">
+                Start your 7-day free trial <ArrowRight size={18} />
+              </button>
+              <a href="#pricing" className="inline-flex items-center gap-2 min-h-12 px-6 py-3 bg-white border border-brand-200 text-forest font-semibold rounded-xl hover:bg-brand-50 transition">View pricing</a>
+            </div>
+            <p className="mt-5 flex items-center gap-2 text-sm text-ink-600"><Check size={16} className="text-brand-700" /> No credit card required</p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-5 mt-9 text-[13px] text-white/75">
-            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> No credit card required</span>
-            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> Setup in minutes</span>
-            <span className="flex items-center gap-1.5"><Check size={15} className="text-brand-300" /> Cancel anytime</span>
+          <div className="relative min-w-0">
+            <img src="/shop-owner.webp" alt="Illustration of a shopkeeper using a tablet at a Kenyan grocery counter" width="1100" height="825" className="w-full aspect-[4/3] lg:aspect-[5/4] object-cover rounded-2xl shadow-lift" fetchPriority="high" />
           </div>
         </div>
       </section>
 
       {/* ── Social proof strip ── */}
-      {!statsUnavailable && (
+      {!statsUnavailable && (statsLoading || Boolean(stats && stats.businesses > 0 && stats.branches > 0)) && (
         <section className="border-y border-border bg-ink-50/60" aria-label="Live platform activity">
           <div className="max-w-3xl mx-auto px-5 py-8 grid grid-cols-2 gap-6 text-center">
             {statsLoading ? Array.from({ length: 2 }).map((_, i) => (
@@ -234,12 +229,20 @@ export function LandingPage() {
       {/* ── About ── */}
       <section id="about" className="max-w-7xl mx-auto px-5 py-20 lg:py-28">
         <div className="grid lg:grid-cols-2 gap-10 lg:gap-14 items-center">
-          <div className="relative">
-            <img src="/about-shop.jpg" alt="A shop owner reviewing products in a retail store" className="aspect-[4/3] w-full rounded-2xl object-cover shadow-lift" />
-            <div className="absolute -bottom-5 right-3 sm:right-6 rounded-xl border border-border bg-white px-4 py-3 shadow-pop">
-              <p className="text-[12px] font-bold text-ink-900">Sales · stock · customer credit</p>
-              <p className="mt-1 text-[10px] text-ink-500">The everyday tools in one workspace</p>
-            </div>
+          <div className="bg-forest rounded-2xl p-6 sm:p-8 text-white grid sm:grid-cols-2 gap-4">
+            {[
+              [ShoppingCart, 'Sell', 'Record each sale.'],
+              [Boxes, 'Track stock', 'Know what needs replenishing.'],
+              [Users, 'Manage credit', 'Follow customer balances.'],
+              [BarChart3, 'Review reports', 'Understand business performance.'],
+            ].map(([Icon, title, description]) => {
+              const FeatureIcon = Icon as typeof ShoppingCart
+              return <div key={String(title)} className="rounded-xl bg-white/10 border border-white/15 p-5">
+                <FeatureIcon size={25} className="text-brand-300 mb-3" />
+                <p className="font-semibold">{String(title)}</p>
+                <p className="text-sm text-white/80 mt-1">{String(description)}</p>
+              </div>
+            })}
           </div>
           <div>
             <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">About HESABU HELA</p>
@@ -323,7 +326,7 @@ export function LandingPage() {
               { n: '3', t: 'Start selling', d: 'Open the Point of Sale, add items, record cash, card, M-Pesa or credit payments, and provide a receipt.', icon: ShoppingCart },
             ].map((s) => (
               <div key={s.n} className="relative bg-white/5 border border-white/10 rounded-2xl p-7 backdrop-blur">
-                <span className="absolute -top-4 left-7 w-9 h-9 rounded-full bg-brand-500 text-white font-extrabold flex items-center justify-center shadow-lift text-sm">{s.n}</span>
+                <span className="absolute -top-4 left-7 w-9 h-9 rounded-full bg-brand-600 text-white font-extrabold flex items-center justify-center shadow-lift text-sm">{s.n}</span>
                 <s.icon size={24} className="text-brand-400 mt-2" />
                 <h3 className="font-bold mt-4 text-[16px]">{s.t}</h3>
                 <p className="text-[14px] text-white/60 mt-2.5 leading-relaxed">{s.d}</p>
@@ -383,7 +386,7 @@ export function LandingPage() {
                   {p.max_users < 999 && <li className={`flex items-start gap-2 text-[13.5px] ${popular ? 'text-white/80' : 'text-ink-600'}`}><Check size={15} className={`mt-0.5 shrink-0 ${popular ? 'text-brand-400' : 'text-brand-600'}`} />Up to {p.max_users} user{p.max_users === 1 ? '' : 's'}</li>}
                   <li className={`flex items-start gap-2 text-[13.5px] ${popular ? 'text-white/80' : 'text-ink-600'}`}><Check size={15} className={`mt-0.5 shrink-0 ${popular ? 'text-brand-400' : 'text-brand-600'}`} />{p.max_branches >= 999 ? 'Unlimited branches' : `${p.max_branches} branch${p.max_branches === 1 ? '' : 'es'}`}</li>
                 </ul>
-                <button onClick={() => navigate('/signup')} className={`mt-6 w-full py-3 rounded-xl font-bold text-sm transition ${popular ? 'bg-brand-500 text-white hover:bg-brand-400 shadow-lift' : 'bg-brand-600 text-white hover:bg-brand-700'}`}>
+                <button onClick={() => navigate('/signup')} className={`mt-6 w-full py-3 rounded-xl font-bold text-sm transition ${popular ? 'bg-brand-600 text-white hover:bg-brand-400 shadow-lift' : 'bg-brand-600 text-white hover:bg-brand-700'}`}>
                   Start free trial
                 </button>
               </div>
@@ -435,7 +438,7 @@ export function LandingPage() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-10">
             <div>
               <div className="flex items-center gap-2.5">
-                <img src="/logo-icon.png" alt="" className="h-9 w-auto" />
+                <img src="/brand-mark.png" alt="" className="h-9 w-9 rounded-lg" />
                 <span className="font-extrabold text-lg tracking-tight text-forest">HESABU <span className="text-brand-600">HELA</span></span>
               </div>
               <p className="text-[13.5px] text-ink-500 mt-4 leading-relaxed max-w-xs">The retail management platform built for Kenyan businesses. Run your business. Own every number.</p>

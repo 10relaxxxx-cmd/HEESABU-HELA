@@ -94,7 +94,7 @@ function editableProductAction(action: ProposedAction) {
   }
 }
 
-export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owner' }: { onCatalogChange?: () => void; branchId?: number | null; role?: string } = {}) {
+export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owner', checkoutLayout = false }: { checkoutLayout?: boolean; onCatalogChange?: () => void; branchId?: number | null; role?: string } = {}) {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -482,7 +482,7 @@ export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owne
         onClick={() => setOpen((value) => !value)}
         aria-label={open ? 'Close assistant' : 'Open AI Product Assistant'}
         aria-expanded={open}
-        className="fixed bottom-4 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand-600 text-white shadow-pop transition hover:bg-brand-700 sm:bottom-6 sm:right-6"
+        className={`fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand-600 text-white shadow-pop transition hover:bg-brand-700 sm:right-6 ${checkoutLayout ? "bottom-3 lg:bottom-6" : "bottom-4 sm:bottom-6"}`}
       >
         {open ? <X size={21} /> : <Sparkles size={22} />}
       </button>

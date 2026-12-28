@@ -18,7 +18,9 @@ export function ProductsPage() {
   const [params] = useSearchParams()
   const { products, categories, loading, refresh } = useProducts()
 
-  const [search, setSearch] = useState(params.get('q') ?? '')
+  const query = params.get('q') ?? ''
+  const [search, setSearch] = useState(query)
+  useEffect(() => setSearch(query), [query])
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [stockFilter, setStockFilter] = useState('all')
   const [sort, setSort] = useState('newest')
