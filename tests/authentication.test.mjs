@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import Database from 'better-sqlite3'
 import { startApp, api, register } from './helpers.mjs'
 
-const { base, server, dbPath } = await startApp()
+const { base, server, dbPath } = await startApp({ SEED_DEMO: '1' })
 const db = new Database(dbPath)
 after(() => {
   db.close()
@@ -33,6 +33,14 @@ test('registration and login use SQLite users with securely hashed passwords', a
   })
   assert.equal(login.status, 200)
   assert.equal(login.data.business.id, account.business.id)
+})
+
+test('development demo accepts admin username and password', async () => {
+  const login = await api(base, 'POST', '/api/auth/login', {
+    body: { email: 'admin', password: 'admin' },
+  })
+  assert.equal(login.status, 200)
+  assert.equal(login.data.business.name, 'Nakuru Mart Ltd')
 })
 
 test('registration requires a valid business name before creating an account', async () => {

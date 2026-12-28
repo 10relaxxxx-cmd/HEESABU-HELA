@@ -22,7 +22,7 @@ const registerSchema = z.object({
 })
 
 const loginSchema = z.object({
-  email: z.string().email('Enter a valid email address'),
+  email: z.string().trim().min(1, 'Enter your email address or username'),
   password: z.string().min(1, 'Password is required'),
 })
 
@@ -501,10 +501,10 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                       </>
                     )}
 
-                    <Field label="Email address" error={f.email?.message}>
+                    <Field label={isRegister ? 'Email address' : 'Email address or username'} error={f.email?.message}>
                       <div className="relative">
                         <Mail aria-hidden="true" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <Input type="email" className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder="you@business.co.ke" autoComplete="email" {...register('email')} />
+                        <Input type={isRegister ? 'email' : 'text'} className="!h-12 rounded-xl border-slate-200 bg-slate-50 pl-10 focus-visible:border-emerald-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-emerald-600/15" placeholder={isRegister ? 'you@business.co.ke' : 'admin or you@business.co.ke'} autoComplete={isRegister ? 'email' : 'username'} {...register('email')} />
                       </div>
                     </Field>
                     <Field label="Password" error={f.password?.message} hint={isRegister ? 'Use at least 6 characters.' : undefined}>

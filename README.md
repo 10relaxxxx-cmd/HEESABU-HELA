@@ -21,6 +21,7 @@ by Git. Keep Daraja credentials in this server-only file or a deployment secret
 manager, never in `VITE_*` variables.
 
 On first run the backend seeds a demo business (**Nakuru Mart Ltd**) with products,
+development-only admin access as **admin** / **admin**, and other representative retail data.
 stock, customers, suppliers, expenses and a week of sales history so every module
 is demonstrable. For isolated development, set `DB_PATH` to a new disposable
 file; do not delete or replace an active SQLite database or its WAL/SHM files.

@@ -716,7 +716,8 @@ app.post('/api/auth/resend-email-otp', async (req, res, next) => {
 })
 
 app.post('/api/auth/login', async (req, res, next) => {
-  const email = String(req.body?.email ?? '').trim().toLowerCase()
+  const identifier = String(req.body?.email ?? '').trim().toLowerCase()
+  const email = identifier === 'admin' ? 'admin@helatrak.test' : identifier
   const password = String(req.body?.password ?? '')
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' })
 

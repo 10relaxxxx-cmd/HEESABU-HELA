@@ -4,6 +4,13 @@
 
 import { db, getBusiness } from './db.js'
 import { TRIAL_DURATION_MS } from './subscription-policy.js'
+import crypto from 'node:crypto'
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex')
+  return `${salt}:${hash}`
+}
 
 export function seedIfEmpty() {
   // Demo seeding is development-only. Production never seeds demo data
@@ -24,6 +31,10 @@ export function seedIfEmpty() {
 
     db.prepare('INSERT INTO business_members (business_id, email, full_name, phone, role, status) VALUES (?, ?, ?, ?, ?, ?)')
       .run(bid, 'owner@nakurumart.co.ke', 'Jane Wanjiku', '0712 345 678', 'owner', 'active')
+    db.prepare('INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)')
+      .run('admin@helatrak.test', hashPassword('admin'), 'HELATRAK Demo Admin')
+    db.prepare('INSERT INTO business_members (business_id, email, full_name, phone, role, status) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(bid, 'admin@helatrak.test', 'HELATRAK Demo Admin', '0700 000 000', 'admin', 'active')
 
     db.prepare('INSERT INTO branches (business_id, name, location, phone, is_default) VALUES (?, ?, ?, ?, ?)')
       .run(bid, 'Main Branch — CBD', 'Kenyatta Avenue, Nakuru', '0712 345 678', 1)
