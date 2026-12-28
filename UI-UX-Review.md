@@ -25,4 +25,4 @@
 - This branch builds on pending release-verification PR #3. It is not a substitute for the outstanding Groq, MariaDB and OCR release gates.
 
 ## Owner rebrand — 28 December 2026
-The brand is now **HELATRACK** (exact spelling). The intended domain is helatrack.co.ke, pending availability and registration. Preserve the forest/emerald palette, original application flows, seven-day trial and database compatibility. Prior HESABU HELA references above are historical.
+The brand is now **HELATRAK** (exact spelling). The intended domain is helatrak.co.ke, owner reports availability; registration pending. Preserve the forest/emerald palette, original application flows, seven-day trial and database compatibility. Prior HESABU HELA references above are historical.

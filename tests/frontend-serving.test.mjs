@@ -46,7 +46,7 @@ test('frontend directory uses FRONTEND_DIST_DIR and deployment-safe defaults', (
 
 test('SPA routes and static assets are served without swallowing API 404s', async (t) => {
   const frontendDirectory = await mkdtemp(path.join(os.tmpdir(), 'hh-frontend-'))
-  await writeFile(path.join(frontendDirectory, 'index.html'), '<main>HELATRACK SPA</main>')
+  await writeFile(path.join(frontendDirectory, 'index.html'), '<main>HELATRAK SPA</main>')
   await mkdirAssets(frontendDirectory)
   const server = await startFrontendServer(frontendDirectory, { production: true })
   t.after(async () => {
@@ -57,7 +57,7 @@ test('SPA routes and static assets are served without swallowing API 404s', asyn
   for (const route of ['/business-onboarding', '/sign-in', '/sign-up']) {
     const response = await fetch(`${server.base}${route}`)
     assert.equal(response.status, 200, route)
-    assert.equal(await response.text(), '<main>HELATRACK SPA</main>', route)
+    assert.equal(await response.text(), '<main>HELATRAK SPA</main>', route)
   }
 
   const asset = await fetch(`${server.base}/assets/app.js`)

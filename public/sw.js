@@ -1,5 +1,5 @@
 // Public offline fallback only, never intercept or store API responses or private pages.
-const CACHE = 'hela-public-offline-v2'
+const CACHE = 'hela-public-offline-v3'
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.add('/offline.html')))
 })

@@ -1,13 +1,13 @@
-# HELATRACK brand identity
+# HELATRAK brand identity
 
-Owner-selected name: **HELATRACK** (with K); previously HESABU HELA.
-Intended public domain: **helatrack.co.ke**, not yet verified or registered.
+Owner-selected name: **HELATRAK** (without C); previously HESABU HELA.
+Intended public domain: **helatrak.co.ke**, availability reported by owner; registration not confirmed.
 Developer: Vick Builds. Tagline: **Sell. Track. Grow.**
 
 ## Brand direction
 - Forest green #063e28, emerald #087746, mint accents and neutral ink #101828.
-- Keep a clear high-contrast H monogram for navigation and small icons; clean two-tone HELA/TRACK wordmark.
-- Customer-facing application, login, footer, assistant, verification/support email display names, app manifest and offline fallback use HELATRACK.
+- Keep a clear high-contrast H monogram for navigation and small icons; clean two-tone HELA/TRAK wordmark.
+- Customer-facing application, login, footer, assistant, verification/support email display names, app manifest and offline fallback use HELATRAK.
 - Seven-day trial, feature gates and the existing repository remain unchanged.
 
 ## Release safety

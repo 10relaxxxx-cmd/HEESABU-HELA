@@ -50,7 +50,7 @@ export function SubscriptionPage() {
 
   return (
     <div>
-      <PageHeader title="Subscription" subtitle="Manage your HELATRACK plan and trial." />
+      <PageHeader title="Subscription" subtitle="Manage your HELATRAK plan and trial." />
 
       {loading ? (
         <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-32" />)}</div>
