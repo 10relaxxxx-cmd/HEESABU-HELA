@@ -120,3 +120,38 @@ test('assistant widget reviews changes, supports editing/removal, confirms and c
   await mobile.close()
   await page.close()
 })
+
+test('dictation and receipt scan fill an editable draft without submitting or confirming', { timeout: 60000 }, async (t) => {
+  const server = await createServer({configFile:path.resolve('vite.config.ts'),logLevel:'error',server:{host:'127.0.0.1',port:0}})
+  await server.listen()
+  const address=server.httpServer?.address()
+  assert.ok(address&&typeof address!=='string')
+  let browser
+  try { browser=await chromium.launch({headless:true}) }
+  catch { await server.close(); t.skip('Playwright browser unavailable'); return }
+  t.after(async()=>{await browser.close();await server.close()})
+  const page=await browser.newPage()
+  let proposed=0, scanned=0
+  await page.addInitScript(()=>{
+    class FixtureRecognition {
+      start(){setTimeout(()=>{this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'Add 20 bottles of water'}}]});this.onend?.()},10)}
+      stop(){this.onend?.()}
+      abort(){this.onend?.()}
+    }
+    window.SpeechRecognition=FixtureRecognition
+  })
+  await page.route('**/api/assistant/scan',async route=>{scanned++;assert.equal(JSON.parse(route.request().postData()).mime,'image/png');await route.fulfill({json:{text:'Bread 2 x 40\nTotal 80',truncated:false}})})
+  await page.route('**/api/assistant/propose',async route=>{proposed++;await route.fulfill({json:{kind:'clarification',reply:'Please confirm what you want to do.'}})})
+  await page.goto(`http://127.0.0.1:${address.port}/tests/fixtures/assistant-widget.html`)
+  await page.getByRole('button',{name:'Open AI Product Assistant'}).click()
+  await page.getByRole('button',{name:'Start voice input'}).click()
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Message the assistant"]').value.includes('20 bottles'))
+  assert.equal(proposed,0)
+  await page.locator('input[type=file]').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from([137,80,78,71,13,10,26,10])})
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Message the assistant"]').value.includes('Total 80'))
+  assert.equal(scanned,1)
+  assert.equal(proposed,0)
+  await page.getByRole('button',{name:'Send message'}).click()
+  await page.getByText('Please confirm what you want to do.').waitFor()
+  assert.equal(proposed,1)
+})

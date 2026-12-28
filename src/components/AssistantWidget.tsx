@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertCircle, Check, LoaderCircle, Send, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertCircle, Check, LoaderCircle, Mic, ImagePlus, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { api } from '@/lib/api'
+import { useAssistantVoice } from '@/hooks/useAssistantVoice'
 
 type ProposedAction = {
   id: string
@@ -93,20 +94,38 @@ function editableProductAction(action: ProposedAction) {
   }
 }
 
-export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => void } = {}) {
+export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owner' }: { onCatalogChange?: () => void; branchId?: number | null; role?: string } = {}) {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [operationId, setOperationId] = useState<string | null>(null)
+  const finance = ['owner', 'admin', 'manager', 'accountant'].includes(role)
+  const catalogue = ['owner', 'admin', 'manager', 'inventory_manager'].includes(role)
+  const [scanning, setScanning] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
   const [actions, setActions] = useState<ProposedAction[]>([])
   const [messages, setMessages] = useState<AssistantMessage[]>([
-    message('assistant', 'Hi! Tell me about products, stock or prices in everyday English or Kiswahili. I will show changes for review before saving.'),
+    message('assistant', catalogue ? 'Hi! Ask about your shop in ordinary English or Kiswahili. Confirm any product changes before saving.' : 'Hi! Ask for sales, profit, expenses or a sales forecast.'),
   ])
   const panelRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const launcherRef = useRef<HTMLButtonElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const voice = useAssistantVoice(text => setInput(previous => `${previous} ${text}`.trim().slice(0,4000)), open && !busy && !scanning && !operationId)
+  const suggestions = [...(catalogue ? [...SUGGESTIONS, 'Restock suggestions'] : []), ...(finance ? ['Sales today', 'Faida mwezi huu', 'Expenses last 7 days', 'Top products last 30 days', 'Sales forecast'] : [])]
+
+  async function scan(file: File | undefined) {
+    if (!file || scanning || busy || voice.listening || operationId) return
+    if (!['image/jpeg','image/png'].includes(file.type) || file.size > 2 * 1024 * 1024) { setErrorText('Choose a JPEG or PNG receipt up to 2 MB.'); return }
+    setScanning(true); setErrorText(null)
+    try {
+      const image = await new Promise<string>((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] ?? ''); reader.onerror = reject; reader.readAsDataURL(file) })
+      const output = await api.post<{text:string;truncated:boolean}>('/assistant/scan',{image,mime:file.type})
+      setInput(output.text.slice(0,3500))
+      setErrorText(output.truncated ? 'Scan truncated. Review and redact private details before sending to the configured AI provider.' : 'Review and redact private details before sending to the configured AI provider. Describe what to do; nothing has been saved.')
+    } catch (cause) { setErrorText(cause instanceof Error ? cause.message : 'Receipt scanning failed.') } finally { setScanning(false); if(fileRef.current)fileRef.current.value='' }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -131,10 +150,10 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
 
   async function send(text: string) {
     const request = text.trim()
-    if (!request || busy || operationId) return
+    if (!request || busy || scanning || voice.listening || operationId) return
     setInput('')
     setErrorText(null)
-    const history = messages.slice(-8).map(({ role, content }) => ({ role, content }))
+    const history = messages.filter(item => item.role === 'user').slice(-8).map(({ role, content }) => ({ role, content }))
     setMessages((items) => [...items, message('user', request)])
     setBusy(true)
     try {
@@ -142,6 +161,7 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
         message: request,
         history,
         requestId: crypto.randomUUID(),
+        branchId,
       })
       if (response.kind === 'proposal' && response.operationId) {
         setOperationId(response.operationId)
@@ -237,7 +257,8 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-bold leading-tight">HESABU HELA Assistant</p>
-              <p className="text-xs text-white/70">Products · Stock · Prices</p>
+              <p className="text-xs text-white/70">{catalogue ? 'Products · Stock · Prices' : 'Read-only business reports'}</p>
+              <p className="text-xs text-white/70">{branchId ? 'Insights use the selected branch; product edits require branch review.' : 'Insights cover all branches.'}</p>
             </div>
             <button
               type="button"
@@ -403,11 +424,11 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
 
           {messages.length <= 1 && !busy && (
             <div className="flex flex-wrap gap-2 bg-ink-50/60 px-3 pb-3 sm:px-4">
-              {SUGGESTIONS.map((suggestion) => (
+              {suggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
-                  disabled={Boolean(operationId)}
+                  disabled={Boolean(operationId) || scanning || voice.listening}
                   onClick={() => void send(suggestion)}
                   className="min-h-9 rounded-full border border-border bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:border-brand-300 hover:text-brand-700 disabled:opacity-50"
                 >
@@ -417,22 +438,35 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
             </div>
           )}
 
+          {voice.error && <p className="px-4 text-xs text-red-700" role="alert">{voice.error}</p>}
           {errorText && <p className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700" role="alert">{errorText}</p>}
 
+          {(voice.available || catalogue) && <div className="flex flex-wrap gap-2 items-center px-3 py-2 border-t border-border text-xs">
+            {voice.available && <>
+              <select aria-label="Voice language" value={voice.language} disabled={voice.listening} onChange={event=>voice.setLanguage(event.target.value)}><option value="en-KE">English (Kenya)</option><option value="sw-KE">Kiswahili</option></select>
+              <button type="button" disabled={busy || scanning || Boolean(operationId)} onClick={voice.toggle} className="flex gap-1 items-center" aria-label={voice.listening?'Stop voice input':'Start voice input'}><Mic size={16}/> {voice.listening?'Stop':'Dictate'}</button>
+              <span className="text-ink-500">Voice may use your browser’s speech service; review before sending.</span>
+            </>}
+            {catalogue && <>
+              <input ref={fileRef} type="file" accept="image/png,image/jpeg" hidden onChange={event=>void scan(event.target.files?.[0])}/>
+              <button type="button" disabled={busy || scanning || voice.listening || Boolean(operationId)} onClick={()=>fileRef.current?.click()} className="flex gap-1 items-center"><ImagePlus size={16}/> {scanning?'Scanning…':'Scan receipt'}</button>
+            </>}
+          </div>}
           <form onSubmit={submit} className="flex items-center gap-2 border-t border-border bg-white p-3">
-            <input
+            <textarea
+              rows={2}
               ref={inputRef}
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              disabled={busy || Boolean(operationId)}
+              disabled={busy || scanning || voice.listening || Boolean(operationId)}
               maxLength={4000}
               aria-label="Message the assistant"
-              placeholder={operationId ? 'Review or cancel the pending changes above' : 'Ask about products, stock or prices…'}
+              placeholder={operationId ? 'Review or cancel the pending changes above' : 'Ask about your business…'}
               className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-ink-50/60 px-4 text-sm outline-none transition focus:border-brand-400 focus:bg-white disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={busy || Boolean(operationId) || !input.trim()}
+              disabled={busy || scanning || voice.listening || Boolean(operationId) || !input.trim()}
               aria-label="Send message"
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-40"
             >

@@ -801,3 +801,44 @@ test('invalid structured model responses are rejected', async (t) => {
   assert.equal(response.status, 502)
   assert.match(response.body.error, /invalid response|unsupported action/)
 })
+
+test('accountants get read-only insights without a model, never catalogue mutations', async (t) => {
+  const server = await startAssistantApi({ role:'accountant', env:{} })
+  t.after(server.close)
+  const help = await request(server.base, '/api/assistant/propose', {body:{message:'How long is the free trial?',requestId:crypto.randomUUID()}})
+  assert.equal(help.status,200)
+  assert.match(help.body.reply,/7-day/)
+  const mutation = await request(server.base, '/api/assistant/propose', {body:{message:'Add new product oil',requestId:crypto.randomUUID()}})
+  assert.equal(mutation.status,403)
+  assert.equal((await request(server.base, '/api/assistant/confirm', {body:{confirmed:true}})).status,403)
+  assert.equal((await request(server.base, '/api/assistant/scan', {body:{}})).status,403)
+  assert.equal(server.calls.length,0)
+})
+test('inventory managers cannot access financial insights or send business figures to model', async (t) => {
+  const server = await startAssistantApi({role:'inventory_manager'})
+  t.after(server.close)
+  const response = await request(server.base, '/api/assistant/propose', {body:{message:'Sales today',requestId:crypto.randomUUID()}})
+  assert.equal(response.status,403)
+  assert.equal(server.calls.length,0)
+})
+
+test('recognized financial question bypasses provider and uses session business and selected branch', async (t) => {
+  const database = makeDatabase()
+  const original = database.select.bind(database)
+  const reads = []
+  database.select = async (sql, params) => {
+    if (sql.includes('SELECT currency, timezone FROM businesses')) { assert.deepEqual(params,[42]); return [{currency:'KES',timezone:'Africa/Nairobi'}] }
+    if (sql.includes('SELECT name FROM branches')) { assert.deepEqual(params,[42,11]); return [{name:'Main'}] }
+    if (sql.includes('FROM sales s WHERE')) { reads.push(params); assert.equal(params[0],42); assert.equal(params[3],11); return [{transactions:1,total:'150',tax:'0',paid:'100',outstanding:'50'}] }
+    return original(sql,params)
+  }
+  const server = await startAssistantApi({database,env:{}})
+  t.after(server.close)
+  const result = await request(server.base,'/api/assistant/propose',{body:{message:'Sales today',branchId:11,businessId:999,requestId:crypto.randomUUID()}})
+  assert.equal(result.status,200)
+  assert.match(result.body.reply,/Branch: Main/)
+  assert.match(result.body.reply,/KES 150/)
+  assert.equal(reads.length,1)
+  assert.equal(server.calls.length,0)
+  assert.equal(database.state.operations.length,0)
+})

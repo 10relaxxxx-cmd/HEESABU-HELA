@@ -98,6 +98,8 @@ app.use(cors({
   },
   credentials: true,
 }))
+// Only receipt OCR accepts a larger (bounded) JSON body; all other routes keep their normal limit.
+app.use('/api/assistant/scan', express.json({ limit: '3mb' }))
 app.use(express.json())
 
 const PUBLIC_PATHS = new Set([
