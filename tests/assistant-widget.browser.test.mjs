@@ -17,7 +17,7 @@ test('assistant widget reviews changes, supports editing/removal, confirms and c
 
   let browser
   try {
-    browser = await chromium.launch({ headless: true })
+    browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) })
   } catch (cause) {
     await server.close()
     t.skip(`Playwright browser unavailable: ${cause instanceof Error ? cause.message : String(cause)}`)
@@ -121,20 +121,20 @@ test('assistant widget reviews changes, supports editing/removal, confirms and c
   await page.close()
 })
 
-test('dictation and receipt scan fill an editable draft without submitting or confirming', { timeout: 60000 }, async (t) => {
+for (const device of ['desktop','mobile']) test(`dictation and receipt scan fill an editable draft without submitting or confirming on ${device}`, { timeout: 60000 }, async (t) => {
   const server = await createServer({configFile:path.resolve('vite.config.ts'),logLevel:'error',server:{host:'127.0.0.1',port:0}})
   await server.listen()
   const address=server.httpServer?.address()
   assert.ok(address&&typeof address!=='string')
   let browser
-  try { browser=await chromium.launch({headless:true}) }
+  try { browser=await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) }) }
   catch { await server.close(); t.skip('Playwright browser unavailable'); return }
   t.after(async()=>{await browser.close();await server.close()})
-  const page=await browser.newPage()
+  const page=await browser.newPage(device==='mobile'?{viewport:{width:390,height:844},hasTouch:true,isMobile:true}:{})
   let proposed=0, scanned=0
   await page.addInitScript(()=>{
     class FixtureRecognition {
-      start(){setTimeout(()=>{this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'Add 20 bottles of water'}}]});this.onend?.()},10)}
+      start(){window.__fixtureSpeechLanguage=this.lang;setTimeout(()=>{this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'Add 20 bottles of water'}}]});this.onend?.()},10)}
       stop(){this.onend?.()}
       abort(){this.onend?.()}
     }
@@ -144,9 +144,11 @@ test('dictation and receipt scan fill an editable draft without submitting or co
   await page.route('**/api/assistant/propose',async route=>{proposed++;await route.fulfill({json:{kind:'clarification',reply:'Please confirm what you want to do.'}})})
   await page.goto(`http://127.0.0.1:${address.port}/tests/fixtures/assistant-widget.html`)
   await page.getByRole('button',{name:'Open AI Product Assistant'}).click()
+  if(device==='mobile') await page.getByLabel('Voice language').selectOption('sw-KE')
   await page.getByRole('button',{name:'Start voice input'}).click()
   await page.waitForFunction(()=>document.querySelector('[aria-label="Message the assistant"]').value.includes('20 bottles'))
   assert.equal(proposed,0)
+  assert.equal(await page.evaluate(()=>window.__fixtureSpeechLanguage),device==='mobile'?'sw-KE':'en-KE')
   await page.locator('input[type=file]').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from([137,80,78,71,13,10,26,10])})
   await page.waitForFunction(()=>document.querySelector('[aria-label="Message the assistant"]').value.includes('Total 80'))
   assert.equal(scanned,1)

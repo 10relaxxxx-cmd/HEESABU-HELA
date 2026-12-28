@@ -333,8 +333,15 @@ or confirms an operation automatically. Use text input if unsupported.
 Receipt scan accepts only JPEG/PNG up to 2 MB, with bounded dimensions and one
 local OCR task at a time. It is disabled until `ASSISTANT_OCR_ENABLED=1` is set
 on a host with a trusted, patched Tesseract installation and English data.
-For production, isolate the OCR worker with OS-level resource limits and confirm
-that the reverse proxy permits the bounded upload. No external OCR provider or
+Production refuses to execute OCR without `ASSISTANT_OCR_ISOLATION=bwrap`.
+This mode requires a patched Linux host with `/usr/bin/bwrap`,
+`/usr/bin/prlimit` and `/usr/bin/tesseract`. It launches a resource-bounded,
+networkless namespace, with a read-only system runtime and temporary scratch
+space, not the app directory or account home. No unrestricted fallback is
+allowed if the host blocks namespaces. Before enabling, test with a synthetic
+receipt and verify the namespace restrictions on a staging host; confirm that
+the reverse proxy permits the bounded upload. Shared cPanel hosting may not
+support namespaces; keep OCR disabled in that case. No external OCR provider or
 receipt storage is used. Scanned text is editable; redact private details before
 sending it to the configured AI provider. Scanning never creates sales, expenses
 or purchases. The product assistant can propose catalogue changes from reviewed
@@ -342,8 +349,32 @@ text only, following the original confirmation workflow. Manually paste text if
 OCR is unavailable. Actual invoice parsing and purchase posting are not included.
 
 Offline verification: `node --test tests/assistant-insights.test.mjs tests/assistant-ocr.test.mjs tests/assistant-evaluation.test.mjs tests/assistant-language.test.mjs`.
+Browser verification: install Chromium with `npx playwright install chromium` and
+run `node --test tests/assistant-widget.browser.test.mjs tests/menu-interaction.browser.test.mjs`.
+An existing compatible Chromium binary can be selected with
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE`. Tests exercise desktop and mobile layouts,
+mocked dictation (English and Kiswahili) and receipt preview; physical microphone
+recognition still needs device testing.
+
+To run the reporting assertions using a disposable MariaDB connection, create an
+empty test database named `hela_test_reports` (or a cPanel-prefixed equivalent),
+with a dedicated test user permitted to create temporary tables. Set
+`ASSISTANT_REPORT_TEST_DATABASE`, `ASSISTANT_REPORT_TEST_USER` and
+`ASSISTANT_REPORT_TEST_PASSWORD` privately, with optional
+`ASSISTANT_REPORT_TEST_HOST` and `ASSISTANT_REPORT_TEST_PORT`, then run
+`node --env-file-if-exists=.env.test --test tests/assistant-insights.test.mjs`.
+The test creates connection-local synthetic tables; never use live credentials.
+The fixtures do not exercise all production migrations or constraints. Confirm
+the deployed MariaDB 10.11.x version, migration compatibility and UTC sale
+timestamps before treating Nairobi-day reports as production-verified.
+
 The held-out synthetic evaluation set contains 16 cases. To test the actual
 configured provider, explicitly run `node --env-file-if-exists=.env scripts/evaluate-assistant.mjs --run-provider`;
 this may incur provider charges. The script sends synthetic requests only and
-reports pass/fail without opening a database. Prompt examples are not trained model
+reports pass/fail without opening a database. For an explicit Groq free-plan
+evaluation and cPanel staging workflow, see [Groq and cPanel setup](./Groq-cPanel-Setup.md).
+Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
+
+### HESABU HELA product roadmap
+The selected public domain is **helapos.co.ke** (registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.

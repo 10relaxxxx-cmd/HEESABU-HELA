@@ -24,17 +24,20 @@ const empty: DashboardStats = {
 export function useDashboard(range: 'today' | '7d' | '30d' = '7d') {
   const [stats, setStats] = useState<DashboardStats>(empty)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const activeBranchId = useAppStore((s) => s.activeBranchId)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setError(false)
     const branchQ = activeBranchId ? `&branchId=${activeBranchId}` : ''
     api.get<DashboardStats>(`/dashboard?range=${range}${branchQ}`)
       .then((data) => { if (!cancelled) { setStats(data); setLoading(false) } })
-      .catch(() => { if (!cancelled) setLoading(false) })
+      .catch(() => { if (!cancelled) { setError(true); setLoading(false) } })
     return () => { cancelled = true }
-  }, [range, activeBranchId])
+  }, [range, activeBranchId, attempt])
 
-  return { stats, loading }
+  return { stats, loading, error, retry: () => setAttempt(a => a + 1) }
 }

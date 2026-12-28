@@ -5,7 +5,7 @@ import {
   Receipt, Users, HandCoins, Wallet, BarChart3, UserCog, Building2, Settings, CreditCard,
   Search, Bell, Menu, X, AlertTriangle, ChevronDown, Crown, Headset,
 } from 'lucide-react'
-import { useAppStore, isRestricted, daysLeft, subscriptionRestrictionMessage } from '@/store/appStore'
+import { useAppStore, isRestricted, daysLeft, trialProgress, subscriptionRestrictionMessage } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
 import { AssistantWidget } from '@/components/AssistantWidget'
 import { clearToken } from '@/lib/auth'
@@ -124,15 +124,16 @@ export function AppLayout() {
     setNotifs((ns) => ns.map((n) => ({ ...n, is_read: true })))
   }
 
-  const trialPct = subscription?.status === 'trial' && left !== null ? Math.min(100, ((30 - left) / 30) * 100) : 100
+  const trialPct = trialProgress(subscription)
+  const canSearchProducts = !restricted && ['owner', 'admin', 'manager', 'inventory_manager'].includes(role)
 
   return (
     <div className="min-h-[100dvh] flex bg-[#f6f7f8]">
       {/* Sidebar */}
-      <aside id="app-sidebar" className={`fixed inset-y-0 left-0 z-40 w-[260px] bg-sidebar text-white flex flex-col transform transition-transform duration-200 lg:translate-x-0 lg:static ${sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible lg:visible'}`}>
+      <aside id="app-sidebar" className={`fixed inset-y-0 left-0 z-40 w-[260px] bg-sidebar text-white flex flex-col transform transition-transform duration-200 lg:translate-x-0 lg:sticky lg:top-0 lg:h-dvh ${sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible lg:visible'}`}>
         <div className="flex items-center gap-3 px-5 h-[68px] border-b border-white/10 shrink-0">
-          <div className="h-10 rounded-xl bg-white flex items-center justify-center shadow-lift px-2 overflow-hidden shrink-0">
-            <img src="/logo-icon.png" alt="HESABU HELA" className="h-9 w-auto" />
+          <div className="h-10 w-10 rounded-xl bg-white flex items-center justify-center shadow-lift overflow-hidden shrink-0">
+            <img src="/brand-mark.png" alt="" className="h-10 w-10 object-contain" />
           </div>
           <div>
             <p className="font-bold text-white leading-tight tracking-tight text-[16px]">HESABU <span className="text-brand-400">HELA</span></p>
@@ -143,7 +144,7 @@ export function AppLayout() {
           </button>
         </div>
 
-        <nav className="sidebar-scroll flex-1 px-3 py-4 overflow-y-auto">
+        <nav aria-label="Workspace navigation" className="sidebar-scroll flex-1 px-3 py-4 overflow-y-auto">
           {NAV_SECTIONS.map((section) => {
             const items = section.items.filter((n) =>
               (!n.roles || n.roles.includes(role)) &&
@@ -151,7 +152,7 @@ export function AppLayout() {
             if (!items.length) return null
             return (
               <div key={section.label} className="mb-5">
-                <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-white/35">{section.label}</p>
+                <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-white/65">{section.label}</p>
                 <div className="space-y-0.5">
                   {items.map((item) => (
                     <NavLink
@@ -163,7 +164,7 @@ export function AppLayout() {
                         `flex min-h-11 items-center gap-3 px-3 py-2 rounded-lg text-[13.5px] font-medium transition-all duration-150 ${
                           isActive
                             ? 'bg-brand-500/15 text-brand-300 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.15)]'
-                            : 'text-white/60 hover:text-white hover:bg-white/5'
+                            : 'text-white/80 hover:text-white hover:bg-white/5'
                         }`
                       }
                     >
@@ -192,11 +193,11 @@ export function AppLayout() {
                 </span>
               </div>
               {subscription?.status === 'trial' && (
-                <div className="mt-2.5 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div role="progressbar" aria-label="Trial elapsed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(trialPct)} className="mt-2.5 h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div className="h-full bg-brand-400 rounded-full" style={{ width: `${trialPct}%` }} />
                 </div>
               )}
-              <p className="text-[11px] text-white/45 mt-2">{restricted ? 'Expired — contact support for subscription assistance' : 'Manage plan and subscription status'}</p>
+              <p className="text-[11px] text-white/65 mt-2">{restricted ? 'Expired — contact support for subscription assistance' : 'Manage plan and subscription status'}</p>
             </button>
           </div>
         )}
@@ -209,7 +210,7 @@ export function AppLayout() {
             </div>
             <div className="min-w-0">
               <p className="text-[13px] font-semibold text-white truncate">{profile?.full_name ?? 'Owner'}</p>
-              <p className="text-[11px] text-white/45 capitalize">{role.replace('_', ' ')}</p>
+              <p className="text-[11px] text-white/65 capitalize">{role.replace('_', ' ')}</p>
             </div>
           </div>
         </div>
@@ -226,12 +227,15 @@ export function AppLayout() {
 
           <div className="min-w-0">
             <p className="font-bold text-ink-900 truncate tracking-tight">{business?.name ?? 'My Business'}</p>
-            <p className="text-xs text-ink-500 truncate capitalize">{(business?.business_type ?? '').replace('_', ' ')}</p>
+            <p className="text-xs text-ink-500 truncate capitalize">{location.pathname === '/app/pos' && branches.length > 1 ? branches.find(b => String(b.id) === String(activeBranchId))?.name ?? 'No branch selected' : (business?.business_type ?? '').replace('_', ' ')}</p>
           </div>
 
           {branches.length > 1 && (
             <div className="relative hidden sm:block ml-2">
               <select
+                aria-label="Active branch"
+                disabled={location.pathname === "/app/pos"}
+                title={location.pathname === "/app/pos" ? "Change branch from Overview before starting a sale" : undefined}
                 value={activeBranchId ?? ''}
                 onChange={(e) => setActiveBranchId(e.target.value)}
                 className="appearance-none pl-3.5 pr-9 py-2 border border-ink-200 rounded-lg text-[13px] font-medium bg-white shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500"
@@ -244,17 +248,18 @@ export function AppLayout() {
 
           <div className="flex-1" />
 
-          <div className="relative hidden min-w-0 flex-1 md:block md:max-w-40 lg:max-w-72">
+          {canSearchProducts && <div className="relative hidden min-w-0 flex-1 md:block md:max-w-40 lg:max-w-72">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) navigate(`/products?q=${encodeURIComponent(search)}`) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && search.trim()) navigate(`/app/products?q=${encodeURIComponent(search.trim())}`) }}
+              aria-label="Search catalogue"
               placeholder="Search products…"
               className="w-full h-10 pl-10 pr-12 border border-ink-200 rounded-lg text-sm bg-ink-50/60 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition"
             />
             <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-ink-400 bg-white border border-ink-200 rounded px-1.5 py-0.5">↵</kbd>
-          </div>
+          </div>}
 
           <div
             className="relative"
@@ -365,6 +370,13 @@ export function AppLayout() {
           </div>
         </header>
 
+        {branches.length > 1 && !restricted && location.pathname !== "/app/pos" && <div className="sm:hidden px-4 py-2 border-b border-border bg-white">
+          <label className="flex items-center gap-3 text-xs font-medium text-ink-600">Branch
+            <select aria-label="Active branch" value={activeBranchId ?? ''} onChange={e => setActiveBranchId(e.target.value)} className="min-w-0 flex-1 min-h-11 rounded-lg border border-ink-200 px-3 bg-white text-sm text-ink-900">
+              {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </label>
+        </div>}
         {restricted && (
           <div className="bg-red-50 border-b border-red-200 px-4 sm:px-6 py-3 flex items-center gap-2.5 text-sm text-red-700">
             <AlertTriangle size={17} className="shrink-0" />
@@ -377,7 +389,7 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-      {!restricted && business && profile && ['owner', 'admin', 'manager', 'inventory_manager', 'accountant'].includes(role) && <AssistantWidget key={`${business.id}:${profile.id}:${role}:${activeBranchId ?? ''}`} role={role} branchId={activeBranchId == null || activeBranchId === '' ? null : Number(activeBranchId)} />}
+      {!restricted && business && profile && ['owner', 'admin', 'manager', 'inventory_manager', 'accountant'].includes(role) && <AssistantWidget checkoutLayout={location.pathname === "/app/pos"} key={`${business.id}:${profile.id}:${role}:${activeBranchId ?? ''}`} role={role} branchId={activeBranchId == null || activeBranchId === '' ? null : Number(activeBranchId)} />}
     </div>
   )
 }

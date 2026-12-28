@@ -16,17 +16,17 @@ type Range = 'today' | '7d' | '30d'
 
 export function DashboardPage() {
   const [range, setRange] = useState<Range>('7d')
-  const { stats, loading } = useDashboard(range)
+  const { stats, loading, error, retry } = useDashboard(range)
   const { business, subscription, plan } = useAppStore()
   const left = daysLeft(subscription)
-  const isEmpty = !loading && stats.totalProducts === 0 && stats.totalRevenue === 0
+  const isEmpty = !loading && !error && stats.totalProducts === 0 && stats.totalRevenue === 0
   const maxBest = Math.max(1, ...stats.bestSellers.map((b) => b.qty))
 
   return (
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-[26px] leading-8 font-bold tracking-tight text-ink-900">Karibu, {business?.name ?? 'Business'}</h1>
+          <h1 className="text-[24px] sm:text-[26px] leading-8 font-bold tracking-tight text-ink-900">Karibu, {business?.name ?? 'Business'}</h1>
           <p className="text-sm text-ink-500 mt-1">
             {subscription?.status === 'trial' && left !== null
               ? `Free trial — ${left} day${left === 1 ? '' : 's'} remaining on the ${plan?.name ?? ''} plan.`
@@ -38,6 +38,7 @@ export function DashboardPage() {
             <button
               key={r}
               onClick={() => setRange(r)}
+              aria-pressed={range === r}
               className={`min-h-11 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-all sm:min-h-0 ${range === r ? 'bg-brand-600 text-white shadow-sm' : 'text-ink-600 hover:bg-ink-100'}`}
             >
               {r === 'today' ? 'Today' : r === '7d' ? '7 days' : '30 days'}
@@ -68,13 +69,13 @@ export function DashboardPage() {
         </Card>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      {error ? <Card className="p-6"><EmptyState title="Could not load your dashboard" message="Your sales figures are unavailable. Check your connection and try again." action={<Button onClick={retry}>Retry</Button>} /></Card> : loading ? (
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-32" />)}
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <StatCard label="Today's sales" value={formatKES(stats.todaySales)} icon={<Banknote size={21} />} spark={stats.dailySeries.map((d) => d.revenue)} />
             <StatCard label="Revenue (period)" value={formatKES(stats.totalRevenue)} icon={<TrendingUp size={21} />} tint="bg-sky-50 text-sky-600" spark={stats.dailySeries.map((d) => d.revenue)} />
             <StatCard label="Gross profit" value={formatKES(stats.grossProfit)} sub="Revenue minus cost of goods" icon={<TrendingUp size={21} />} tint="bg-violet-50 text-violet-600" />
@@ -93,8 +94,8 @@ export function DashboardPage() {
                   <AreaChart data={stats.dailySeries} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <defs>
                       <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#33c725" stopOpacity={0.28} />
-                        <stop offset="100%" stopColor="#33c725" stopOpacity={0.02} />
+                        <stop offset="0%" stopColor="#239a60" stopOpacity={0.28} />
+                        <stop offset="100%" stopColor="#239a60" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#eaecf0" vertical={false} />
@@ -104,7 +105,7 @@ export function DashboardPage() {
                       formatter={(v) => [formatKES(Number(v)), 'Revenue']}
                       contentStyle={{ borderRadius: 12, border: '1px solid #eaecf0', boxShadow: '0 8px 24px rgba(16,24,40,0.12)', fontSize: 13 }}
                     />
-                    <Area type="monotone" dataKey="revenue" stroke="#1a8a12" strokeWidth={2.5} fill="url(#revFill)" />
+                    <Area type="monotone" dataKey="revenue" stroke="#075e39" strokeWidth={2.5} fill="url(#revFill)" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

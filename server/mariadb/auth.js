@@ -706,7 +706,7 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
       )
       const business = businesses[0]
       if (!business) return null
-      const [branches, subscriptions, owners] = await Promise.all([
+      const [branches, subscriptions, members] = await Promise.all([
         database.select(
           'SELECT * FROM branches WHERE business_id = ? AND is_active = 1 ORDER BY is_default DESC, id',
           [businessId]
@@ -714,8 +714,8 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
         database.select('SELECT * FROM subscriptions WHERE business_id = ? LIMIT 1', [businessId]),
         database.select(
           `SELECT id, business_id, user_id, email, full_name, role, status, phone
-           FROM business_members WHERE business_id = ? AND role = 'owner' ORDER BY id LIMIT 1`,
-          [businessId]
+           FROM business_members WHERE business_id = ? AND user_id = ? AND status = 'active' ORDER BY id LIMIT 1`,
+          [businessId, session.user_id]
         ),
       ])
       const subscription = subscriptions[0] ?? null
@@ -727,7 +727,7 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
         branches,
         subscription,
         plan: plans[0] ?? null,
-        owner: owners[0] ?? null,
+        member: members[0] ?? null,
       }
     },
 

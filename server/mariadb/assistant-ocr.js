@@ -33,12 +33,25 @@ export function decodeReceiptImage(image, mime) {
 // Disabled by default; local executable only, no shell, external API or file persistence.
 export async function scanReceipt({image,mime,env=process.env,execute=execFile}) {
   if(env.ASSISTANT_OCR_ENABLED!=='1')throw fail(503,'Receipt image scanning is not configured. Paste the receipt text instead.')
+  // Production must use a separate, networkless filesystem/PID namespace. Never
+  // silently fall back to the application account when the host forbids it.
+  const isolated=env.ASSISTANT_OCR_ISOLATION==='bwrap'
+  if(env.NODE_ENV==='production' && !isolated)throw fail(503,'Receipt image scanning is not configured for safe isolation. Paste the receipt text instead.')
   const bytes=decodeReceiptImage(image,mime)
   if(busy)throw fail(429,'Receipt scanning is busy. Try again shortly.')
   busy=true
   try {
     const text=await new Promise((resolve,reject)=>{
-      const child=execute('tesseract',['stdin','stdout','-l','eng'],{timeout:15000,maxBuffer:64*1024,encoding:'utf8',windowsHide:true,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:'C.UTF-8',OMP_THREAD_LIMIT:'1'}},(error,stdout)=>error?reject(error):resolve(stdout))
+      const ocrArgs=['stdin','stdout','-l','eng']
+      const executable=isolated?'/usr/bin/prlimit':'tesseract'
+      const args=isolated?['--as=536870912','--cpu=10','--nofile=64','--fsize=0','--',
+        '/usr/bin/bwrap','--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL',
+        '--ro-bind','/usr','/usr','--ro-bind-try','/lib','/lib','--ro-bind-try','/lib64','/lib64',
+        '--ro-bind-try','/etc/ld.so.cache','/etc/ld.so.cache',
+        '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--chdir','/tmp',
+        '--clearenv','--setenv','PATH','/usr/bin:/bin','--setenv','LANG','C.UTF-8',
+        '--setenv','OMP_THREAD_LIMIT','1','--','/usr/bin/tesseract',...ocrArgs]:ocrArgs
+      const child=execute(executable,args,{timeout:15000,killSignal:'SIGKILL',maxBuffer:64*1024,encoding:'utf8',windowsHide:true,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',OMP_THREAD_LIMIT:'1'}},(error,stdout)=>error?reject(error):resolve(stdout))
       child.stdin.on('error',()=>{})
       child.stdin.end(bytes)
     })

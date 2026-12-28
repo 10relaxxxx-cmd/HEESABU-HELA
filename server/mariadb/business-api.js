@@ -151,6 +151,14 @@ async function recordMovement(tx, bid, branchId, productId, type, quantity, refe
   if (decimalCompare(next, 0) < 0 && (!bool(businesses[0]?.allow_negative_stock) || type === 'purchase_reversal')) {
     throw new Error(`Insufficient stock for ${product.name}: would go negative`)
   }
+  if (branchId && DECREASE_TYPES.has(type) && (!bool(businesses[0]?.allow_negative_stock) || type === 'purchase_reversal' || type === 'transfer_out')) {
+    const rows = await tx.select(
+      'SELECT quantity FROM branch_stock WHERE business_id = ? AND branch_id = ? AND product_id = ? FOR UPDATE',
+      [bid, branchId, productId])
+    if (decimalCompare(rows[0]?.quantity ?? 0, delta) < 0) {
+      throw new Error(`Insufficient stock at selected branch for ${product.name}`)
+    }
+  }
   await tx.execute(
     'UPDATE products SET stock_quantity = ?, updated_at = UTC_TIMESTAMP(3) WHERE id = ? AND business_id = ?',
     [decimalText(next), productId, bid]
@@ -303,11 +311,21 @@ export function createMariaDbBusinessRouter({
   }))
 
   router.get('/api/products', asyncRoute(async (req, res) => {
-    const rows = await database.select(
-      'SELECT * FROM products WHERE business_id = ? ORDER BY created_at DESC',
-      [businessId(req)]
-    )
-    res.json(rows.map((product) => ({ ...product, is_active: bool(product.is_active) })))
+    const bid = businessId(req)
+    const branchId = validateBranchId(req.query.branchId)
+    await assertBranch(database, branchId, bid)
+    const rows = branchId === null
+      ? await database.select('SELECT * FROM products WHERE business_id = ? ORDER BY created_at DESC', [bid])
+      : await database.select(
+        `SELECT p.*, COALESCE(bs.quantity, 0) AS branch_quantity
+         FROM products p LEFT JOIN branch_stock bs
+         ON bs.business_id = p.business_id AND bs.product_id = p.id AND bs.branch_id = ?
+         WHERE p.business_id = ? ORDER BY p.created_at DESC`, [branchId, bid])
+    res.json(rows.map(({ branch_quantity, ...product }) => ({
+      ...product,
+      ...(branchId === null ? {} : { stock_quantity: branch_quantity }),
+      is_active: bool(product.is_active),
+    })))
   }))
   router.post('/api/products/generate-sku', asyncRoute(async (req, res) => {
     const bid = businessId(req)
@@ -1150,7 +1168,13 @@ export function createMariaDbBusinessRouter({
   }))
 
   router.get('/api/sales', asyncRoute(async (req, res) => {
-    res.json(await database.select('SELECT * FROM sales WHERE business_id = ? ORDER BY sale_date DESC LIMIT 200', [businessId(req)]))
+    const bid = businessId(req)
+    const customerId = req.query.customerId == null ? null : safeId(req.query.customerId)
+    if (req.query.customerId != null && !customerId) return res.status(400).json({error:'Invalid customer ID'})
+    if (customerId !== null) await assertEntity(database, 'customers', customerId, bid, 'Customer')
+    res.json(await database.select(
+      `SELECT * FROM sales WHERE business_id = ?${customerId === null ? '' : ' AND customer_id = ?'} ORDER BY sale_date DESC LIMIT 200`,
+      customerId === null ? [bid] : [bid, customerId]))
   }))
   router.get('/api/sales/:id', asyncRoute(async (req, res) => {
     const bid = businessId(req), id = safeId(req.params.id)
@@ -1215,7 +1239,7 @@ export function createMariaDbBusinessRouter({
             'SELECT * FROM products WHERE id = ? AND business_id = ? FOR UPDATE',
             [productId, bid]
           )
-          if (!rows[0]) throw new Error('Product not found')
+          if (!rows[0] || rows[0].is_active === false || rows[0].is_active === 0) throw new Error('Product not found or archived')
           products.set(productId, rows[0])
         }
         const lines = normalizedItems.map((item) => {
@@ -1263,9 +1287,12 @@ export function createMariaDbBusinessRouter({
           if (!customer) throw new Error('Customer not found')
         }
         const allowNegative = (await connection.select('SELECT allow_negative_stock FROM businesses WHERE id = ?', [bid]))[0]
-        for (const line of lines) {
-          if (decimalCompare(line.p.stock_quantity, line.qty) < 0 && !bool(allowNegative?.allow_negative_stock)) {
-            throw new Error(`Insufficient stock for ${line.p.name}`)
+        const required = new Map()
+        for (const line of lines) required.set(line.p.id, decimalAdd(required.get(line.p.id) ?? 0, line.qty))
+        for (const [productId, qty] of required) {
+          const product = products.get(productId)
+          if (decimalCompare(product.stock_quantity, qty) < 0 && !bool(allowNegative?.allow_negative_stock)) {
+            throw new Error(`Insufficient stock for ${product.name}`)
           }
         }
         if (decimalCompare(outstanding, 0) > 0) {

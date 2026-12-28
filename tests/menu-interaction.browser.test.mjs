@@ -17,7 +17,7 @@ test('popover supports desktop hover, keyboard dismissal, and mobile tap', { tim
 
   let browser
   try {
-    browser = await chromium.launch({ headless: true })
+    browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) })
   } catch (error) {
     await server.close()
     t.skip(`Playwright browser unavailable: ${error instanceof Error ? error.message : String(error)}`)
