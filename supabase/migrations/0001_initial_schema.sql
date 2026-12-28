@@ -1,5 +1,5 @@
 -- ============================================================================
--- HESABU HELA — Initial PostgreSQL schema
+-- HELATRAK — Initial PostgreSQL schema
 -- Review and apply manually only; this file is not applied automatically.
 -- All business-owned tables carry business_id and are protected by RLS.
 -- ============================================================================
@@ -1053,7 +1053,7 @@ begin
 
   insert into public.notifications (business_id, user_id, type, title, message)
   values (
-    v_business_id, auth.uid(), 'welcome', 'Welcome to HESABU HELA',
+    v_business_id, auth.uid(), 'welcome', 'Welcome to HELATRAK',
     'Your 7-day free trial has started. Add your products to begin selling.'
   );
 
@@ -1761,7 +1761,7 @@ begin
 end;
 $$;
 
--- Existing HESABU HELA transfers complete immediately. This RPC retains that
+-- Existing HELATRAK transfers complete immediately. This RPC retains that
 -- behavior while the separate lifecycle RPCs support dispatch/receipt.
 create or replace function public.transfer_inventory_now(
   p_business_id uuid,

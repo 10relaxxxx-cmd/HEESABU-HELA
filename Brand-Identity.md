@@ -1,6 +1,6 @@
 # HELATRAK brand identity
 
-Owner-selected name: **HELATRAK** (without C); previously HESABU HELA.
+Owner-selected name: **HELATRAK**.
 Intended public domain: **helatrak.co.ke**, order paid; registrar activation, DNS and HTTPS remain pending verification.
 Developer: Vick Builds. Tagline: **Sell. Track. Grow.**
 
@@ -11,6 +11,6 @@ Developer: Vick Builds. Tagline: **Sell. Track. Grow.**
 - Seven-day trial, feature gates and the existing repository remain unchanged.
 
 ## Release safety
-- Preserve database names and migration checksums, cookie/token/storage namespaces, existing API health service identifier, provider structured-output schema name and other technical compatibility identifiers. Existing accounts, pending sales and historical audit data are not renamed.
+- Preserve existing accounts, pending sales and historical audit data. The local SQLite database is migrated safely to the HELATRAK filename on startup. HostPinnacle's established MariaDB database name and application-specific identifiers remain compatibility exceptions until an explicitly approved migration.
 - The owner purchased the domain through HostPinnacle and payment is confirmed. Activate and verify the domain before configuring DNS, CORS, Google OAuth or deployment. Existing SMTP settings can be retained if the mailbox is authorized.
 - No live payments or unverified feature claims. Complete the existing release gates and review stacked PRs before production.

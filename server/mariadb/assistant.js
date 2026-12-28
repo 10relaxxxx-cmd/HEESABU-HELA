@@ -232,7 +232,7 @@ export async function requestPlan({ env, fetchImpl, message, history }) {
         ],
         response_format: {
           type: 'json_schema',
-          json_schema: { name: 'hesabu_hela_assistant_response', strict: true, schema: responseSchema },
+          json_schema: { name: 'helatrak_assistant_response', strict: true, schema: responseSchema },
         },
       }),
     })

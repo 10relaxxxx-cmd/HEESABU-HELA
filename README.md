@@ -216,7 +216,7 @@ payment row IDs; it never deletes or merges payment history.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3001` | API port |
-| `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
+| `DB_PATH` | `data/helatrak.db` | SQLite file (tests use temp paths); startup safely migrates the previous local database file |
 | `DB_PROVIDER` | `sqlite` | `sqlite` for local development/recovery; production must use MariaDB |
 | `CORS_ORIGINS` | local Vite origins in development | Comma-separated exact browser origins; production requires HTTPS origins |
 | `FRONTEND_DIST_DIR` | local dist in development | Set the absolute HELATRAK build path explicitly on cPanel |

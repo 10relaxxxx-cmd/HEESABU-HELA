@@ -192,7 +192,7 @@ This table documents names and purposes, not values.
 | `SEED_DEMO` | Controls development demo data; do not enable demo seeding for production data. |
 | `MYSQL_HOST` | MariaDB server host for runtime and migration CLI; use hosting provider settings, not local Windows `localhost` unless running on-host. |
 | `MYSQL_PORT` | MariaDB TCP port; HostPinnacle target uses `3306`. |
-| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_hesabuhela`. |
+| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_hesabuhela` while the HostPinnacle compatibility identifier remains in use. |
 | `MYSQL_USER` | MariaDB application account; use the dedicated target user. |
 | `MYSQL_PASSWORD` | Secret for the MariaDB account; provide only through protected hosting environment settings. |
 | `MYSQL_SSL` | MariaDB TLS selection; defaults to false. Verify host TLS and CA requirements before setting it true. |

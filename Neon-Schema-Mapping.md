@@ -1,4 +1,4 @@
-# HESABU HELA — SQLite to Neon PostgreSQL Schema Mapping
+# HELATRAK — SQLite to Neon PostgreSQL Schema Mapping
 
 ## Scope
 

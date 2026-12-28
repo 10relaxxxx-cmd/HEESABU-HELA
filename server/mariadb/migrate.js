@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const defaultMigrationsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 const migrationFilePattern = /^(\d+)_([a-z0-9_]+)\.sql$/
-const migrationLockName = 'hesabu_hela_schema_migration'
+const migrationLockName = 'helatrak_schema_migration'
 const PRODUCTION_DATABASE = 'silverbo_hesabuhela'
 const FORBIDDEN_DATABASE = 'silverbo_vickadmin'
 

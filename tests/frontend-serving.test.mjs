@@ -24,23 +24,23 @@ test('frontend directory uses FRONTEND_DIST_DIR and deployment-safe defaults', (
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'production', FRONTEND_DIST_DIR: 'C:\\deploy\\frontend' },
-      serverDirectory: 'C:\\deploy\\hesabuhela-api\\server',
+      serverDirectory: 'C:\\deploy\\helatrak-api\\server',
     }),
     path.resolve('C:\\deploy\\frontend')
   )
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'production' },
-      serverDirectory: path.join(os.tmpdir(), 'silverbo', 'hesabuhela-api', 'server'),
+      serverDirectory: path.join(os.tmpdir(), 'silverbo', 'helatrak-api', 'server'),
     }),
     path.join(os.tmpdir(), 'silverbo', 'kinyua.co.ke')
   )
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'development' },
-      serverDirectory: path.join(os.tmpdir(), 'hesabuhela-api', 'server'),
+      serverDirectory: path.join(os.tmpdir(), 'helatrak-api', 'server'),
     }),
-    path.join(os.tmpdir(), 'hesabuhela-api', 'dist')
+    path.join(os.tmpdir(), 'helatrak-api', 'dist')
   )
 })
 

@@ -19,7 +19,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataDir = path.join(__dirname, '..', 'data')
 fs.mkdirSync(dataDir, { recursive: true })
 
-export const db = new Database(process.env.DB_PATH || path.join(dataDir, 'hesabuhela.db'))
+const legacyDatabasePath = path.join(dataDir, 'hesabuhela.db')
+const databasePath = process.env.DB_PATH || path.join(dataDir, 'helatrak.db')
+if (!process.env.DB_PATH && !fs.existsSync(databasePath) && fs.existsSync(legacyDatabasePath)) {
+  fs.renameSync(legacyDatabasePath, databasePath)
+  for (const suffix of ['-wal', '-shm']) {
+    const legacySidecar = `${legacyDatabasePath}${suffix}`
+    if (fs.existsSync(legacySidecar)) {
+      fs.renameSync(legacySidecar, `${databasePath}${suffix}`)
+    }
+  }
+}
+export const db = new Database(databasePath)
 db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
 

@@ -1,4 +1,4 @@
-# HESABU HELA Supabase Migration Audit
+# HELATRAK Supabase Migration Audit
 
 **Audit date:** 28 November 2026  
 **Scope:** Read-only review of the current application and proposed SQLite-to-Supabase PostgreSQL migration.
@@ -25,7 +25,7 @@ The highest-risk items are:
 2. Tenant ownership checks are missing or incomplete in stock, checkout, and some update/read paths. A PostgreSQL stock function scopes membership but updates a product by ID without also scoping the product to that business.
 3. PostgreSQL RLS does not consistently preserve the API’s role permissions, stock-ledger controls, or expired-subscription restrictions.
 4. The PostgreSQL schema has no equivalent for SQLite’s `branch_stock` or `inventory_transfers`.
-5. The migration’s branding and pricing seeds differ from the existing HESABU HELA configuration. **Do not apply these seeds as written. Do not change current branding or pricing as part of this migration.**
+5. The migration’s branding and pricing seeds differ from the existing HELATRAK configuration. **Do not apply these seeds as written. Do not change current branding or pricing as part of this migration.**
 
 ## Priority findings
 
@@ -160,7 +160,7 @@ Overlapping tables also differ in fields, types, and constraints:
 5. Define monetary precision, allowed statuses, credit behavior, discount rules, negative-stock behavior, and payment allocation to match approved current functionality.
 6. Route inventory, sales, purchases, credit payments, and subscription activation through transactional, idempotent functions with correct row locking.
 7. Test composite ownership, branch membership, roles, active subscription requirements, and direct PostgREST write restrictions.
-8. Reconcile PostgreSQL seed data against approved HESABU HELA configuration before any migration run.
+8. Reconcile PostgreSQL seed data against approved HELATRAK configuration before any migration run.
 
 ## Historical Supabase authentication proposal — not approved
 
@@ -182,7 +182,7 @@ memberships. Do not enable Supabase Auth or copy Supabase identity assumptions.
 
 ## Features and configuration to preserve
 
-Preserve HESABU HELA branding and the approved plan prices: **Mwananchi Starter (KES 280), Mwananchi Standard (KES 480), Mwananchi Business (KES 720), and Mwananchi Premium (KES 1,000)**. The earlier stale brand/price warning about the Supabase candidate is withdrawn; use the approved Neon schema and its plan seeds.
+Preserve HELATRAK branding and the approved plan prices: **Mwananchi Starter (KES 280), Mwananchi Standard (KES 480), Mwananchi Business (KES 720), and Mwananchi Premium (KES 1,000)**. The earlier stale brand/price warning about the Supabase candidate is withdrawn; use the approved Neon schema and its plan seeds.
 
 Also preserve and validate:
 
@@ -244,4 +244,4 @@ The configured `npm test` command was run and failed on Windows: `node --test te
 
 ## Audit conclusion
 
-**Do not apply the old Supabase migration.** Use the standalone Neon schema and plan documents instead. Before a future data migration, resolve tenant and callback security, preserve branch inventory/transfers and current purchase-delete behavior, and establish PostgreSQL integration and reconciliation tests. Preserve HESABU HELA branding and plan pricing.
+**Do not apply the old Supabase migration.** Use the standalone Neon schema and plan documents instead. Before a future data migration, resolve tenant and callback security, preserve branch inventory/transfers and current purchase-delete behavior, and establish PostgreSQL integration and reconciliation tests. Preserve HELATRAK branding and plan pricing.

@@ -567,7 +567,7 @@ function checkLowStock(bid, productId) {
 }
 
 // ---------- health ----------
-app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'hesabuhela-api' }))
+app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'helatrak-api' }))
 
 // ---------- auth routes ----------
 app.post('/api/auth/register', async (req, res, next) => {
@@ -3051,7 +3051,7 @@ app.post('/api/subscription/pay', requireRole(...ADMIN_ROLES), async (req, res) 
         config: darajaConfig,
         phone: normalizedPhone,
         amount: plan.monthly_price_kes,
-        accountReference: 'HESABUHELA',
+        accountReference: 'HELATRAK',
         description: `${plan.name} plan subscription`,
       })
     } catch (error) {
