@@ -38,8 +38,12 @@ export function getSmtpConfig(env = process.env, { required = false } = {}) {
     throw new Error('SMTP_PASS is required for SMTP email delivery.')
   }
   const from = requiredValue(env, 'SMTP_FROM')
-  if (!EMAIL_PATTERN.test(user) || !EMAIL_PATTERN.test(from)) {
-    throw new Error('SMTP_USER and SMTP_FROM must be valid email addresses.')
+  const isResend = host.toLowerCase() === 'smtp.resend.com'
+  if (isResend && (user !== 'resend' || port !== 465 || !secure)) {
+    throw new Error('Resend SMTP requires username resend and implicit TLS on port 465.')
+  }
+  if ((!isResend && !EMAIL_PATTERN.test(user)) || !EMAIL_PATTERN.test(from)) {
+    throw new Error('SMTP_USER and SMTP_FROM must be valid email addresses unless SMTP_USER is resend for Resend.')
   }
   if (configured.length !== keys.length) {
     throw new Error('All SMTP_* environment variables are required when SMTP is configured.')
