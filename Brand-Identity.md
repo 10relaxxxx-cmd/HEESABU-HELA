@@ -1,7 +1,7 @@
 # HELATRAK brand identity
 
 Owner-selected name: **HELATRAK** (without C); previously HESABU HELA.
-Intended public domain: **helatrak.co.ke**, availability reported by owner; registration not confirmed.
+Intended public domain: **helatrak.co.ke**, order paid; registrar activation, DNS and HTTPS remain pending verification.
 Developer: Vick Builds. Tagline: **Sell. Track. Grow.**
 
 ## Brand direction
@@ -12,5 +12,5 @@ Developer: Vick Builds. Tagline: **Sell. Track. Grow.**
 
 ## Release safety
 - Preserve database names and migration checksums, cookie/token/storage namespaces, existing API health service identifier, provider structured-output schema name and other technical compatibility identifiers. Existing accounts, pending sales and historical audit data are not renamed.
-- No domain registration, DNS, CORS allowlist, Google OAuth redirect, SMTP configuration or deployment change was made. Update these once the actual domain is verified and owner authorises the deployment.
+- The owner purchased the domain through HostPinnacle and payment is confirmed. Activate and verify the domain before configuring DNS, CORS, Google OAuth or deployment. Existing SMTP settings can be retained if the mailbox is authorized.
 - No live payments or unverified feature claims. Complete the existing release gates and review stacked PRs before production.

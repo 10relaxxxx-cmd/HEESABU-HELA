@@ -1,5 +1,5 @@
 # HELATRAK — release roadmap
-Product name HELATRAK, intended public domain helatrak.co.ke, developed by Vick Builds. Seven-day trial. Owner reports domain availability; registration, DNS and HTTPS are not verified. This rebrand supersedes the former HESABU HELA display name.
+Product name HELATRAK, intended public domain helatrak.co.ke, developed by Vick Builds. Seven-day trial. Domain order paid; registrar activation, DNS and HTTPS remain pending verification. This rebrand supersedes the former HESABU HELA display name.
 
 ## This draft adds
 - Public web manifest and offline navigation fallback; no offline authentication or authenticated API cache.

@@ -219,6 +219,7 @@ payment row IDs; it never deletes or merges payment history.
 | `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
 | `DB_PROVIDER` | `sqlite` | `sqlite` for local development/recovery; production must use MariaDB |
 | `CORS_ORIGINS` | local Vite origins in development | Comma-separated exact browser origins; production requires HTTPS origins |
+| `FRONTEND_DIST_DIR` | local dist in development | Set the absolute HELATRAK build path explicitly on cPanel |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
 | `MPESA_SIM_DELAY_MS` | `2500` | Development-only simulator delay; it does not send or settle a real M-Pesa payment |
 | `DARAJA_ENV` | unset | Supported values are `sandbox` and `production`; `production` is intentionally rejected. Leave unset when credentials are absent |
@@ -377,4 +378,4 @@ Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
 
 ### HELATRAK product roadmap
-The intended public domain is **helatrak.co.ke** (owner reports availability; registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.
+The intended public domain is **helatrak.co.ke** (payment confirmed; registrar activation and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.
