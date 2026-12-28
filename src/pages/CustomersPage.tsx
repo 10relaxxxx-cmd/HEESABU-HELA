@@ -1,14 +1,20 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
-import { Plus, Search, Pencil, Trash2, Download, HandCoins } from 'lucide-react'
+import { Plus, Search, Pencil, Trash2, Download, HandCoins, History } from 'lucide-react'
 import { Card, PageHeader, Button, Input, Field, Modal, EmptyState, Skeleton } from '@/components/ui'
 import { useCustomers, createCustomer, updateCustomer, deleteCustomer, recordRepayment } from '@/hooks/useCustomers'
 import { useToast } from '@/components/Toast'
 import { formatKES, formatDate, toCSV, downloadFile } from '@/lib/format'
-import type { Customer } from '@/lib/types'
+import { api } from '@/lib/api'
+import type { Customer, Sale } from '@/lib/types'
 
 export function CustomersPage() {
   const toast = useToast()
   const { customers, loading, refresh } = useCustomers()
+  const [history, setHistory] = useState<{customer: Customer; sales: Sale[]; error?: string} | null>(null)
+  async function viewHistory(customer: Customer) {
+    try { setHistory({customer,sales:await api.get<Sale[]>(`/sales?customerId=${customer.id}`)}) }
+    catch { setHistory({customer,sales:[],error:'Could not retrieve customer history.'}) }
+  }
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Customer | null>(null)
@@ -129,6 +135,7 @@ export function CustomersPage() {
                         {Number(c.outstanding_balance) > 0 && (
                           <button onClick={() => setRepayFor(c)} className="p-1.5 rounded hover:bg-surface text-brand-600" title="Record repayment"><HandCoins size={16} /></button>
                         )}
+                        <button aria-label={`Purchase history for ${c.name}`} title="Purchase history" onClick={() => viewHistory(c)} className="p-1.5 rounded hover:bg-surface text-ink-700"><History size={16} /></button>
                         <button onClick={() => openEdit(c)} className="p-1.5 rounded hover:bg-surface text-ink-700" title="Edit"><Pencil size={16} /></button>
                         <button onClick={() => setConfirmDelete(c)} className="p-1.5 rounded hover:bg-surface text-red-600" title="Delete"><Trash2 size={16} /></button>
                       </div>
@@ -141,6 +148,14 @@ export function CustomersPage() {
         </Card>
       )}
 
+      <Modal open={!!history} onClose={()=>setHistory(null)} title={`Purchase history — ${history?.customer.name ?? ''}`}>
+        {history && <div className="space-y-2">
+          {history.error ? <p role="alert" className="text-red-700">{history.error}</p> : history.sales.length === 0 ? <p>No recorded sales for this customer.</p> : <>
+            <p className="text-xs text-ink-500">Latest 200 recorded sales</p>
+            <div className="max-h-80 overflow-auto">{history.sales.map(s=><div key={s.id} className="flex justify-between gap-3 border-b border-border py-2 text-sm"><div><p className="font-semibold">{s.receipt_number}</p><p className="text-xs text-ink-500">{formatDate(s.sale_date)} · {s.payment_status}</p></div><span>{formatKES(s.total)}</span></div>)}</div>
+          </>}
+        </div>}
+      </Modal>
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? 'Edit customer' : 'Add customer'}>
         <form onSubmit={submit} className="space-y-4">
           <Field label="Full name"><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>

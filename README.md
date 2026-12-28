@@ -375,3 +375,6 @@ reports pass/fail without opening a database. For an explicit Groq free-plan
 evaluation and cPanel staging workflow, see [Groq and cPanel setup](./Groq-cPanel-Setup.md).
 Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
+
+### HESABU HELA product roadmap
+The selected public domain is **helapos.co.ke** (registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.

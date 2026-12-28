@@ -1087,7 +1087,7 @@ app.get('/api/bootstrap', async (req, res, next) => {
       const branches = context.branches.map(normBranch)
       const { sub: subscription, restricted, reason: restrictionReason } =
         await mariaDbSubscriptionState(context.subscription)
-      const owner = context.owner
+      const owner = context.member
       const membership = owner
         ? {
           id: owner.id,
@@ -1135,9 +1135,10 @@ app.get('/api/bootstrap', async (req, res, next) => {
   const branches = db.prepare('SELECT * FROM branches WHERE business_id = ? AND is_active = 1 ORDER BY is_default DESC, id').all(bid).map(normBranch)
   const { sub: subscription, restricted, reason: restrictionReason } = subscriptionState(bid)
   const plan = subscription ? db.prepare('SELECT * FROM plans WHERE id = ?').get(subscription.plan_id) ?? null : null
-  const owner = db.prepare('SELECT * FROM business_members WHERE business_id = ? AND role = ? ORDER BY id LIMIT 1').get(bid, 'owner') ?? null
-  const membership = owner ? { id: owner.id, business_id: bid, user_id: null, email: owner.email, full_name: owner.full_name, role: owner.role, status: owner.status } : null
-  const profile = owner ? { id: 0, full_name: owner.full_name ?? 'Owner', email: owner.email, phone: owner.phone ?? null, avatar_url: null } : null
+  const currentUser = db.prepare('SELECT id, email FROM users WHERE id = ?').get(req.session.user_id)
+  const owner = currentUser ? db.prepare("SELECT * FROM business_members WHERE business_id = ? AND email = ? AND status = 'active' LIMIT 1").get(bid, currentUser.email) : null
+  const membership = owner ? { id: owner.id, business_id: bid, user_id: currentUser.id, email: owner.email, full_name: owner.full_name, role: owner.role, status: owner.status } : null
+  const profile = owner ? { id: currentUser.id, full_name: owner.full_name ?? 'Owner', email: owner.email, phone: owner.phone ?? null, avatar_url: null } : null
   res.json({ business, branches, subscription, plan, membership, profile, restricted, restrictionReason })
 })
 
@@ -1483,7 +1484,18 @@ app.delete('/api/categories/:id', requireRole(...CATALOG_ROLES), requireActiveSu
 // ---------- products ----------
 app.get('/api/products', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  res.json(db.prepare('SELECT * FROM products WHERE business_id = ? ORDER BY created_at DESC').all(bid).map(normProduct))
+  const rawBranchId = req.query.branchId
+  if (rawBranchId == null || rawBranchId === '') {
+    return res.json(db.prepare('SELECT * FROM products WHERE business_id = ? ORDER BY created_at DESC').all(bid).map(normProduct))
+  }
+  const branchId = Number(rawBranchId)
+  if (!Number.isSafeInteger(branchId) || !db.prepare('SELECT id FROM branches WHERE id = ? AND business_id = ?').get(branchId, bid)) {
+    return res.status(400).json({error:'Branch not found'})
+  }
+  const rows = db.prepare(`SELECT p.*, COALESCE(bs.quantity, 0) AS selected_stock FROM products p
+    LEFT JOIN branch_stock bs ON bs.product_id = p.id AND bs.branch_id = ?
+    WHERE p.business_id = ? ORDER BY p.created_at DESC`).all(branchId,bid)
+  res.json(rows.map(({selected_stock,...product})=>normProduct({...product,stock_quantity:selected_stock})))
 })
 app.post('/api/products/generate-sku', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
@@ -1576,7 +1588,11 @@ app.post('/api/inventory/adjust', requireRole(...CATALOG_ROLES), requireActiveSu
 // ---------- sales ----------
 app.get('/api/sales', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return
-  res.json(db.prepare('SELECT * FROM sales WHERE business_id = ? ORDER BY sale_date DESC LIMIT 200').all(bid))
+  const raw = req.query.customerId
+  if (raw == null) return res.json(db.prepare('SELECT * FROM sales WHERE business_id = ? ORDER BY sale_date DESC LIMIT 200').all(bid))
+  const id = Number(raw)
+  if (!Number.isSafeInteger(id) || id < 1 || !db.prepare('SELECT id FROM customers WHERE business_id = ? AND id = ?').get(bid,id)) return res.status(400).json({error:'Customer not found'})
+  res.json(db.prepare('SELECT * FROM sales WHERE business_id = ? AND customer_id = ? ORDER BY sale_date DESC LIMIT 200').all(bid,id))
 })
 app.get('/api/sales/:id', (req, res) => {
   const bid = requireBusiness(res); if (!bid) return

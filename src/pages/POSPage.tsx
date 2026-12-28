@@ -6,13 +6,25 @@ import { useCustomers, createCustomer } from '@/hooks/useCustomers'
 import { completeSale, fetchSaleDetail, type CartItem, type PaymentInput } from '@/hooks/useSales'
 import { useAppStore } from '@/store/appStore'
 import { useToast } from '@/components/Toast'
+import { ApiError, api } from '@/lib/api'
+import { readCashIntent, saveCashIntent, removeCashIntent, type CashIntent } from '@/lib/cash-outbox'
+import { isRestricted } from '@/store/appStore'
 import { formatKES } from '@/lib/format'
 
 export function POSPage() {
   const business = useAppStore((s) => s.business)
   const activeBranchId = useAppStore((s) => s.activeBranchId)
+  const profile = useAppStore((s) => s.profile)
+  const membership = useAppStore((s) => s.membership)
+  const subscription = useAppStore((s) => s.subscription)
+  const restrictionReason = useAppStore((s) => s.restrictionReason)
+  const scope = business && profile && activeBranchId != null
+    ? JSON.stringify([business.id, profile.id, String(activeBranchId)]) : null
+  const [offlineLeaseUntil] = useState(() => Date.now() + 30 * 60_000)
+  const canQueue = !!scope && !!membership && membership.status === 'active' && ['owner','admin','manager','cashier'].includes(membership.role)
+    && !isRestricted(subscription) && !restrictionReason
   const toast = useToast()
-  const { products, categories, loading, error, refresh } = useProducts()
+  const { products, categories, loading, error, refresh } = useProducts(activeBranchId)
   const { customers, refresh: refreshCustomers } = useCustomers()
 
   const [search, setSearch] = useState('')
@@ -23,6 +35,28 @@ export function POSPage() {
   const [payMethod, setPayMethod] = useState<'cash' | 'mpesa' | 'credit'>('cash')
   const [amountReceived, setAmountReceived] = useState('')
   const [mpesaRef, setMpesaRef] = useState('')
+  const [online, setOnline] = useState(navigator.onLine)
+  const [pending, setPending] = useState<CashIntent | null>(null)
+  const [outboxReady, setOutboxReady] = useState(false)
+  const [syncMessage, setSyncMessage] = useState('')
+  const scopeRef = useRef(scope)
+  useEffect(() => { scopeRef.current = scope }, [scope])
+  const checkoutLock = useRef(false)
+  const nonCashAttempt = useRef<{fingerprint: string; key: string} | null>(null)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [])
+  useEffect(() => {
+    let active = true
+    setPending(null); setOutboxReady(false); setSyncMessage('')
+    if (scope) readCashIntent(scope).then(intent => {
+      if (active) { setPending(intent ?? null); setOutboxReady(true) }
+    }).catch(() => { if (active) setSyncMessage('Local sale recovery storage is unavailable.') })
+    return () => { active = false }
+  }, [scope])
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<{ sale: Record<string, unknown>; items: Record<string, unknown>[]; payments: Record<string, unknown>[] } | null>(null)
   const [showCustomerModal, setShowCustomerModal] = useState(false)
@@ -56,7 +90,7 @@ export function POSPage() {
 
   function addToCart(productId: number) {
     const p = activeProducts.find((x) => x.id === productId)
-    if (!p) return
+    if (!p || Number(p.stock_quantity) < 1 || pending || busy) return
     setCart((c) => {
       const existing = c.find((i) => i.product_id === productId)
       if (existing) {
@@ -111,37 +145,105 @@ export function POSPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanOpen])
 
+  function resetCart() {
+    setCart([]); setDiscountTotal(0); setAmountReceived(''); setMpesaRef(''); setCustomerId('')
+  }
+
+  async function syncCash(intent: CashIntent) {
+    // Explicit sync only, after a fresh authenticated context check. No cached session or
+    // background sync is used. A lost response can be retried with the same immutable key.
+    const boot = await api.get<{business: {id: string | number}; profile: {id: string | number}; membership: {role: string; status: string}; restricted: boolean; restrictionReason: string | null; branches: {id: string | number}[]}>('/bootstrap')
+    const confirmedScope = JSON.stringify([boot.business?.id, boot.profile?.id, String(intent.branchId)])
+    if (scopeRef.current !== intent.scope || confirmedScope !== intent.scope || boot.restricted || boot.restrictionReason ||
+        boot.membership?.status !== 'active' || !['owner','admin','manager','cashier'].includes(boot.membership?.role) ||
+        !boot.branches?.some(b => String(b.id) === String(intent.branchId))) {
+      throw new Error('Reconnect with the original authorised business, user and branch to reconcile this sale.')
+    }
+    const response = await api.post<{saleId: number}>('/sales/checkout', {
+      branchId: intent.branchId, customerId: null, items: intent.items,
+      payments: [{method: 'cash', amount: intent.amount}], discountTotal: intent.discountTotal,
+      paymentStatus: 'paid', idempotencyKey: intent.idempotencyKey,
+    })
+    if (!Number.isSafeInteger(Number(response.saleId)) || Number(response.saleId) < 1) throw new Error('Unconfirmed checkout response.')
+    // Clear the intent once the sale is confirmed, even if optional receipt retrieval fails.
+    await removeCashIntent(intent)
+    if (scopeRef.current !== intent.scope) return
+    setPending(null); setSyncMessage(''); resetCart()
+    toast('success', 'Cash sale confirmed by server.')
+    void refresh()
+    try { setReceipt(await fetchSaleDetail(response.saleId)) }
+    catch { toast('error', 'Sale saved. Retrieve its receipt from Sales when connected.') }
+  }
+
+  async function retryCash() {
+    if (!pending || !online || checkoutLock.current) return
+    checkoutLock.current = true; setBusy(true)
+    try { await syncCash(pending) }
+    catch (error) {
+      setSyncMessage(error instanceof ApiError && error.status < 500
+        ? 'Server could not confirm this sale: ' + error.message + ' — keep this record for reconciliation.'
+        : 'Sale still pending. Retry when connected; do not enter the same sale again.')
+    } finally { checkoutLock.current = false; setBusy(false) }
+  }
+
   async function checkout() {
-    if (!business || cart.length === 0) return
+    if (!business || cart.length === 0 || checkoutLock.current || pending || !activeBranchId || !canQueue || !outboxReady) return
     if (payMethod === 'credit' && !customerId) { toast('error', 'Select a customer for credit sales.'); return }
     if (payMethod === 'cash' && received < total) { toast('error', 'Amount received is less than the total.'); return }
     if (payMethod === 'mpesa' && !mpesaRef.trim()) { toast('error', 'Enter the M-Pesa transaction reference.'); return }
-
-    setBusy(true)
+    const recoverable = payMethod === 'cash' && customerId === ''
+    if (loading || error) { toast('error', 'Load the selected branch catalogue before taking payment.'); return }
+    if (!online && !recoverable) { toast('error', 'Offline mode supports walk-in cash only. Reconnect for M-Pesa or credit.'); return }
+    if (recoverable && (!canQueue || !outboxReady || !scope || total <= 0 || (!online && Date.now() > offlineLeaseUntil))) { toast('error', 'Cash sale recovery requires an authorised session and available local storage.'); return }
+    checkoutLock.current = true; setBusy(true)
     const payments: PaymentInput[] = payMethod === 'credit'
       ? []
       : [{ method: payMethod, amount: total, reference: payMethod === 'mpesa' ? mpesaRef : undefined }]
-
     try {
+      if (recoverable && scope) {
+        // Recheck scope after user interaction before writing the durable intent.
+        if (scopeRef.current !== scope) throw new Error('Business context changed.')
+        const intent: CashIntent = {
+          scope, branchId: activeBranchId, createdAt: Date.now(), idempotencyKey: crypto.randomUUID(),
+          items: cart.map(({product_id, quantity, discount_amount}) => ({product_id, quantity, discount_amount})),
+          amount: total, discountTotal,
+        }
+        await saveCashIntent(intent)
+        setPending(intent); resetCart()
+        if (!online) {
+          setSyncMessage('Cash collected locally; sale is not posted. Reconnect and confirm.'); return
+        }
+        try { await syncCash(intent) }
+        catch (error) {
+          setSyncMessage(error instanceof ApiError && error.status < 500
+            ? 'Server could not confirm this sale: ' + error.message + ' — preserve for reconciliation.'
+            : 'Sale pending. Retry when connected; do not enter it again.')
+        }
+        return
+      }
+      const fingerprint = JSON.stringify([scope, customerId, cart, payments, discountTotal])
+      if (nonCashAttempt.current?.fingerprint !== fingerprint) {
+        nonCashAttempt.current = { fingerprint, key: crypto.randomUUID() }
+      }
       const saleId = await completeSale({
         branchId: activeBranchId,
         customerId: customerId === '' ? null : Number(customerId),
-        items: cart,
-        payments,
-        discountTotal,
-        idempotencyKey: crypto.randomUUID(),
+        items: cart, payments, discountTotal, idempotencyKey: nonCashAttempt.current.key,
       })
-      const detail = await fetchSaleDetail(saleId)
-      setReceipt(detail as unknown as typeof receipt)
-      setCart([]); setDiscountTotal(0); setAmountReceived(''); setMpesaRef(''); setCustomerId('')
-      toast('success', 'Sale completed.')
+      nonCashAttempt.current = null
+      resetCart(); toast('success', 'Sale completed.'); void refresh()
+      try { setReceipt(await fetchSaleDetail(saleId)) }
+      catch { toast('error', 'Sale saved. Retrieve the receipt from Sales.') }
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Checkout failed.')
-    } finally { setBusy(false) }
+      if (recoverable && scope) {
+        try { setPending(await readCashIntent(scope) ?? null) } catch { /* preserve existing state */ }
+      }
+      toast('error', err instanceof Error ? err.message : 'Checkout failed. Check Sales before retrying.')
+    } finally { checkoutLock.current = false; setBusy(false) }
   }
 
   async function quickAddCustomer() {
-    if (!newCust.name.trim()) return
+    if (!newCust.name.trim() || !online) return
     try {
       const c = await createCustomer({ name: newCust.name, phone: newCust.phone || null })
       setCustomerId(c.id)
@@ -164,6 +266,12 @@ export function POSPage() {
         <Button variant="secondary" onClick={() => setScanOpen(true)}><Barcode size={17} /> Scan barcode</Button>
       </div>
 
+      {!online && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Offline: loaded stock and prices are provisional. Only walk-in cash intents can be saved; reconnect to post them. Keep this session open. Offline capture closes after 30 minutes on this page.</div>}
+      {(pending || syncMessage) && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm space-y-2">
+        {pending && <p className="font-semibold">Unconfirmed cash sale · {formatKES(pending.amount)} · {pending.items.length} item lines</p>}
+        <p>{syncMessage || 'A previously saved cash sale needs confirmation.'}</p>
+        {pending && <Button disabled={!online || busy || !canQueue} onClick={retryCash}>{busy ? 'Confirming…' : 'Confirm pending sale with server'}</Button>}
+      </div>}
       <div className="grid lg:grid-cols-3 gap-5 items-start">
         {/* Product grid */}
         <Card className="lg:col-span-2 flex flex-col overflow-hidden">
@@ -193,7 +301,7 @@ export function POSPage() {
                     <button
                       key={p.id}
                       onClick={() => addToCart(p.id)}
-                      disabled={out}
+                      disabled={out || !!pending || busy}
                       className={`relative min-w-0 text-left border rounded-xl p-3 sm:p-4 transition-all duration-150 group ${
                         out
                           ? 'opacity-45 cursor-not-allowed border-border bg-ink-50'
@@ -274,6 +382,7 @@ export function POSPage() {
                 <button
                   key={m}
                   onClick={() => setPayMethod(m)}
+                  disabled={!online && m !== 'cash'}
                   aria-pressed={payMethod === m}
                   className={`flex items-center justify-center gap-1.5 min-h-11 py-2 rounded-lg text-[13px] font-semibold transition-all ${payMethod === m ? 'bg-white text-brand-700 shadow-sm' : 'text-ink-500 hover:text-ink-700'}`}
                 >
@@ -289,13 +398,13 @@ export function POSPage() {
               </div>
             )}
             {payMethod === 'mpesa' && (
-              <Input aria-label="M-Pesa transaction reference" value={mpesaRef} onChange={(e) => setMpesaRef(e.target.value)} placeholder="M-Pesa transaction code (e.g. QK7X2P9M4N)" className="h-11" />
+              <div className="space-y-1"><p className="text-xs text-amber-700">Manual reference only. Confirm receipt of funds independently; no live M-Pesa verification.</p><Input aria-label="M-Pesa transaction reference" value={mpesaRef} onChange={(e) => setMpesaRef(e.target.value)} placeholder="M-Pesa transaction code (e.g. QK7X2P9M4N)" className="h-11" /></div>
             )}
             {payMethod === 'credit' && (
               <p className="text-xs text-ink-500 leading-relaxed bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">The full amount will be added to the customer's outstanding balance.</p>
             )}
 
-            <Button className="w-full h-12 text-[15px]" disabled={busy || cart.length === 0} onClick={checkout}>
+            <Button className="w-full h-12 text-[15px]" disabled={busy || !!pending || !canQueue || !outboxReady || cart.length === 0} onClick={checkout}>
               {busy ? 'Processing…' : `Complete sale · ${formatKES(total)}`}
             </Button>
           </div>
@@ -334,7 +443,7 @@ export function POSPage() {
       <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Sale complete">
         {receipt && (
           <div>
-            <div className="flex items-center gap-2 text-brand-700 mb-4 font-medium"><CheckCircle2 size={20} /> Payment recorded successfully.</div>
+            <div className="flex items-center gap-2 text-brand-700 mb-4 font-medium"><CheckCircle2 size={20} /> Sale recorded successfully.</div>
             <div id="receipt-print" className="border border-border rounded-xl p-5 text-sm space-y-1 bg-ink-50/50">
               <p className="font-bold text-center text-base">{business?.name}</p>
               <p className="text-center text-ink-500">{business?.location ?? ''} · {business?.phone ?? ''}</p>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Eye, Printer, Download, Search } from 'lucide-react'
+import { Eye, Printer, Download, Search, FileText } from 'lucide-react'
 import { Card, PageHeader, Button, Input, Select, Modal, Badge, EmptyState, Skeleton } from '@/components/ui'
 import { useSales, fetchSaleDetail } from '@/hooks/useSales'
 import { useAppStore } from '@/store/appStore'
@@ -10,6 +10,7 @@ export function SalesPage() {
   const { sales, loading } = useSales()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
+  const [documentType, setDocumentType] = useState<'receipt' | 'statement'>('receipt')
   const [detail, setDetail] = useState<{ sale: Record<string, unknown>; items: Record<string, unknown>[]; payments: Record<string, unknown>[] } | null>(null)
 
   const filtered = useMemo(() => {
@@ -22,7 +23,8 @@ export function SalesPage() {
     return list
   }, [sales, search, status])
 
-  async function view(id: number) {
+  async function view(id: number, type: 'receipt' | 'statement' = 'receipt') {
+    setDocumentType(type)
     const d = await fetchSaleDetail(id)
     setDetail(d as unknown as typeof detail)
   }
@@ -82,6 +84,7 @@ export function SalesPage() {
                     <td className="px-5 py-3">
                       <div className="flex justify-end gap-1">
                         <button onClick={() => view(s.id)} className="p-1.5 rounded hover:bg-surface text-ink-700" title="View receipt"><Eye size={16} /></button>
+                        <button onClick={() => view(s.id, 'statement')} className="p-1.5 rounded hover:bg-surface text-ink-700" title="View sales statement" aria-label={`View sales statement for ${s.receipt_number}`}><FileText size={16} /></button>
                       </div>
                     </td>
                   </tr>
@@ -92,11 +95,12 @@ export function SalesPage() {
         </Card>
       )}
 
-      <Modal open={!!detail} onClose={() => setDetail(null)} title={`Receipt ${detail ? String(detail.sale.receipt_number) : ''}`}>
+      <Modal open={!!detail} onClose={() => setDetail(null)} title={`${documentType === 'statement' ? 'Sales statement' : 'Receipt'} ${detail ? String(detail.sale.receipt_number) : ''}`}>
         {detail && (
           <div>
             <div id="receipt-print" className="border border-border rounded-lg p-4 text-sm space-y-1">
               <p className="font-bold text-center text-base">{business?.name}</p>
+              {documentType === 'statement' && <div className="text-center"><p className="text-lg font-bold">SALES STATEMENT</p><p className="text-xs text-ink-500">Commercial record of a posted sale — not a fiscal or tax invoice.</p></div>}
               <p className="text-center text-ink-500">{business?.location ?? ''} · {business?.phone ?? ''}</p>
               <p className="text-center text-ink-500">Receipt: {String(detail.sale.receipt_number)} · {formatDateTime(String(detail.sale.sale_date))}</p>
               <hr className="border-border my-2" />
@@ -117,7 +121,7 @@ export function SalesPage() {
               <p className="text-center text-ink-500 mt-2">{business?.receipt_footer ?? 'Thank you for shopping with us!'}</p>
             </div>
             <div className="flex justify-end gap-2 mt-4">
-              <Button variant="secondary" onClick={() => window.print()}><Printer size={16} /> Print receipt</Button>
+              <Button variant="secondary" onClick={() => window.print()}><Printer size={16} /> {documentType === 'statement' ? 'Print / save PDF' : 'Print receipt'}</Button>
               <Button onClick={() => setDetail(null)}>Close</Button>
             </div>
           </div>

@@ -44,6 +44,7 @@ export async function completeSale(opts: {
   payments: PaymentInput[]
   discountTotal: number
   idempotencyKey: string
+  requirePaid?: boolean
 }): Promise<number> {
   const { saleId } = await api.post<{ saleId: number }>('/sales/checkout', {
     branchId: opts.branchId,
@@ -58,6 +59,7 @@ export async function completeSale(opts: {
     })),
     discountTotal: opts.discountTotal,
     idempotencyKey: opts.idempotencyKey,
+    ...(opts.requirePaid ? { paymentStatus: 'paid' } : {}),
   })
   return saleId
 }

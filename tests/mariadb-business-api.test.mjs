@@ -430,3 +430,64 @@ test('mocked MariaDB mutation role matrix denies non-privileged writes before SQ
   }
   assert.equal(database.state.queries.length, 0)
 })
+
+test('branch catalogue returns selected-branch stock rather than company total', async t => {
+  const database = fakeDatabase({ select: async(sql) => sql.includes('FROM branches') ? [{id: 2}] :
+    [{id: 3, business_id: 42, name: 'Tea', stock_quantity: '20', branch_quantity: '2', is_active: 1}] })
+  const server = await startBusinessApi(database); t.after(server.close)
+  const response = await request(server.base, '/api/products?branchId=2')
+  assert.equal(response.status, 200)
+  assert.equal(response.body[0].stock_quantity, 2)
+  assert.deepEqual(database.state.queries[1].values, [2,42])
+})
+
+test('branch catalogue rejects a branch outside the current business', async t => {
+  const database = fakeDatabase()
+  const server = await startBusinessApi(database); t.after(server.close)
+  assert.equal((await request(server.base, '/api/products?branchId=2')).status, 400)
+  assert.equal(database.state.queries.length, 1)
+})
+
+test('checkout rolls back when company stock exists but selected branch has insufficient stock', async t => {
+  const database = fakeDatabase({select: async sql => {
+    if (sql.includes('FROM branches')) return [{id:2}]
+    if (sql.includes('FROM products')) return [{id:3,name:'Tea',selling_price:'100',cost_price:'60',tax_rate:'0',stock_quantity:'20',is_active:1}]
+    if (sql.includes('allow_negative_stock')) return [{allow_negative_stock:0}]
+    if (sql.includes('COUNT(*) AS c FROM sales')) return [{c:0}]
+    if (sql.includes('FROM branch_stock')) return [{quantity:'1'}]
+    return []
+  }})
+  const server = await startBusinessApi(database); t.after(server.close)
+  const result = await request(server.base, '/api/sales/checkout', {method:'POST',body:{
+    branchId:2,items:[{product_id:3,quantity:2}],payments:[{method:'cash',amount:200}],idempotencyKey:'branch-test'
+  }})
+  assert.equal(result.status,400)
+  assert.match(result.body.error,/selected branch/)
+  assert.equal(database.state.rollbacks,1)
+  assert.equal(database.state.commits,0)
+  assert.ok(!database.state.queries.some(q => q.sql.includes('UPDATE products SET stock_quantity')))
+})
+
+test('checkout rejects duplicate product lines that collectively exceed company stock', async t => {
+  const database = fakeDatabase({select: async sql => {
+    if (sql.includes('FROM products')) return [{id:3,name:'Tea',selling_price:'100',cost_price:'60',tax_rate:'0',stock_quantity:'3',is_active:1}]
+    if (sql.includes('allow_negative_stock')) return [{allow_negative_stock:0}]
+    return []
+  }})
+  const server = await startBusinessApi(database); t.after(server.close)
+  const result = await request(server.base,'/api/sales/checkout',{method:'POST',body:{
+    items:[{product_id:3,quantity:2},{product_id:3,quantity:2}],payments:[{method:'cash',amount:400}]
+  }})
+  assert.equal(result.status,400)
+  assert.match(result.body.error,/Insufficient stock/)
+  assert.equal(database.state.rollbacks,1)
+})
+
+test('customer sales history is tenant and customer scoped', async t => {
+  const database = fakeDatabase({ select: async sql => sql.includes('FROM customers') ? [{id:8}] : [{id:4,customer_id:8}] })
+  const server = await startBusinessApi(database); t.after(server.close)
+  const result = await request(server.base,'/api/sales?customerId=8')
+  assert.equal(result.status,200)
+  assert.match(database.state.queries[1].sql,/business_id = \? AND customer_id = \?/)
+  assert.deepEqual(database.state.queries[1].values,[42,8])
+})

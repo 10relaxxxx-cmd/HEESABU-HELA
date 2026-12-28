@@ -3,10 +3,13 @@ import { AlertTriangle, Boxes, Download } from 'lucide-react'
 import { Card, CardHeader, PageHeader, Badge, EmptyState, Skeleton, Input } from '@/components/ui'
 import { useProducts } from '@/hooks/useProducts'
 import { useInventoryMovements, useLowStock } from '@/hooks/useInventory'
+import { useAppStore } from '@/store/appStore'
 import { formatKES, formatDateTime, toCSV, downloadFile } from '@/lib/format'
 
 export function InventoryPage() {
-  const { products } = useProducts()
+  const branches = useAppStore(s => s.branches)
+  const [selectedBranch, setSelectedBranch] = useState('')
+  const { products, error: stockError, loading: stockLoading } = useProducts(selectedBranch || null)
   const { movements, loading: movLoading } = useInventoryMovements()
   const lowStock = useLowStock()
   const [search, setSearch] = useState('')
@@ -46,14 +49,25 @@ export function InventoryPage() {
         action={<button onClick={exportLedger} className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-white border border-border hover:bg-surface"><Download size={16} /> Export ledger</button>}
       />
 
+      <Card className="mb-4 p-4">
+        <label className="flex flex-wrap items-center gap-3 text-sm font-medium">Stock scope
+          <select value={selectedBranch} onChange={e=>setSelectedBranch(e.target.value)} className="border border-border rounded-lg p-2" aria-label="Inventory stock scope">
+            <option value="">All branches / company stock</option>
+            {branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}
+          </select>
+        </label>
+        {selectedBranch && <p className="mt-2 text-xs text-ink-500">Selected branch quantities are shown below. The movement ledger and low-stock alerts remain company-wide.</p>}
+        {stockError && <p role="alert" className="mt-2 text-sm text-red-600">{stockError}</p>}
+        {!stockLoading && !stockError && selectedBranch && <div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-left">Product</th><th className="text-right">Branch stock</th></tr></thead><tbody>{products.map(p=><tr key={p.id} className="border-t border-border"><td className="py-2">{p.name}</td><td className="text-right">{Number(p.stock_quantity)} {p.unit}</td></tr>)}</tbody></table></div>}
+      </Card>
       <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <Card className="p-5">
-          <p className="text-sm text-ink-500">Total inventory value (at cost)</p>
-          <p className="text-2xl font-bold text-ink-900 mt-1">{formatKES(inventoryValue)}</p>
+          <p className="text-sm text-ink-500">{selectedBranch ? 'Branch inventory value (at cost)' : 'Total inventory value (at cost)'}</p>
+          <p className="text-2xl font-bold text-ink-900 mt-1">{stockLoading || stockError ? '—' : formatKES(inventoryValue)}</p>
         </Card>
         <Card className="p-5">
           <p className="text-sm text-ink-500">Products tracked</p>
-          <p className="text-2xl font-bold text-ink-900 mt-1">{products.filter((p) => p.is_active).length}</p>
+          <p className="text-2xl font-bold text-ink-900 mt-1">{stockLoading || stockError ? '—' : products.filter((p) => p.is_active).length}</p>
         </Card>
         <Card className="p-5">
           <p className="text-sm text-ink-500 flex items-center gap-1"><AlertTriangle size={14} className="text-red-600" /> Low-stock alerts</p>

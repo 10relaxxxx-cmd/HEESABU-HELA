@@ -14,7 +14,7 @@ test('brand, seven-day progress, catalogue search and mobile cart work with synt
   const url='http://127.0.0.1:'+server.httpServer.address().port
   const start=Date.now()-86400000, end=start+7*86400000
   const product={id:1,business_id:1,name:'Milk 500ml',sku:'MILK-500',unit:'pcs',category_id:1,stock_quantity:10,min_stock_level:2,selling_price:60,cost_price:40,tax_rate:0,is_active:true,created_at:new Date(start).toISOString()}
-  const bootstrap={business:{id:1,name:'Demo Shop',business_type:'retail'},profile:{id:1,full_name:'Demo Owner'},membership:{role:'owner'},branches:[{id:1,name:'Main',is_default:true},{id:2,name:'West'}],subscription:{status:'trial',created_at:new Date(start).toISOString(),trial_ends_at:new Date(end).toISOString()},plan:{name:'Starter'},restrictionReason:null}
+  const bootstrap={business:{id:1,name:'Demo Shop',business_type:'retail'},profile:{id:1,full_name:'Demo Owner'},membership:{role:'owner',status:'active'},branches:[{id:1,name:'Main',is_default:true},{id:2,name:'West'}],subscription:{status:'trial',created_at:new Date(start).toISOString(),trial_ends_at:new Date(end).toISOString()},plan:{name:'Starter'},restrictionReason:null}
   const dashboard={todaySales:4500,totalRevenue:32500,grossProfit:12500,totalProducts:24,lowStockCount:3,inventoryValue:64200,outstandingCredit:3500,totalExpenses:4200,recentSales:[],bestSellers:[{name:'Milk 500ml',qty:18,revenue:1080}],dailySeries:[{date:'2026-12-27',revenue:6000,profit:2000},{date:'2026-12-28',revenue:4500,profit:1700}]}
   async function setup(page){
     await page.route('**/api/**',async route=>{
@@ -34,7 +34,7 @@ test('brand, seven-day progress, catalogue search and mobile cart work with synt
     if(process.env.HELA_UI_SCREENSHOTS)await page.screenshot({path:process.env.HELA_UI_SCREENSHOTS+'/landing-'+viewport.width+'.png'})
     await page.goto(url+'/app')
     await page.getByText("Today's sales",{exact:true}).waitFor()
-    assert.ok(await page.getByText('KES 4,500.00',{exact:true}).isVisible())
+    await page.getByText('KES 4,500.00',{exact:true}).waitFor()
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     if(process.env.HELA_UI_SCREENSHOTS)await page.screenshot({path:process.env.HELA_UI_SCREENSHOTS+'/dashboard-'+viewport.width+'.png'})
     await page.goto(url+'/app/pos')

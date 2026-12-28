@@ -1,31 +1,35 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
-import type { Product, ProductCategory } from '@/lib/types'
+import type { EntityId, Product, ProductCategory } from '@/lib/types'
 
-export function useProducts() {
+export function useProducts(branchId?: EntityId | null) {
   const [products, setProducts] = useState<Product[]>([])
   const [categories, setCategories] = useState<ProductCategory[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const sequence = useRef(0)
   const refresh = useCallback(async () => {
+    const current = ++sequence.current
     setLoading(true)
     try {
       const [prods, cats] = await Promise.all([
-        api.get<Product[]>('/products'),
+        api.get<Product[]>(branchId == null ? '/products' : `/products?branchId=${encodeURIComponent(branchId)}`),
         api.get<ProductCategory[]>('/categories'),
       ])
+      if (current !== sequence.current) return
       setProducts(prods)
       setCategories(cats)
       setError(null)
     } catch (err) {
+      if (current !== sequence.current) return
       setError(err instanceof Error ? err.message : 'Could not load products.')
     } finally {
-      setLoading(false)
+      if (current === sequence.current) setLoading(false)
     }
-  }, [])
+  }, [branchId])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { refresh(); return () => { sequence.current++ } }, [refresh])
 
   return { products, categories, loading, error, refresh }
 }
