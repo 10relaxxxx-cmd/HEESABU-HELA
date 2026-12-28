@@ -247,3 +247,36 @@ npx tsc -b && npm run build # type-check + production bundle
 
 PostgreSQL integration tests run only when `POSTGRES_TEST_DATABASE_URL` is
 explicitly provided for a disposable database. They are skipped otherwise.
+
+
+## Business Assistant (first release)
+
+Open **Insight & Team → Business Assistant**. Owners, admins, managers and
+accountants can query recorded sales, profit, expenses and top products;
+stock questions are available to owners, admins, managers and inventory
+managers. The server verifies membership, subscription and optional branch
+ownership before querying. Each question is independent and read-only.
+
+Try `Sales today`, `Profit this month`, `Expenses last 7 days`, `Top products
+last 30 days`, `Low stock`, or `Mauzo leo`. The built-in matcher works without
+an API key or model. Supported periods: today, yesterday, last 7 or 30 calendar
+days, this month; the business timezone is used for sales boundaries. Profit
+follows the existing P&L approach (sales totals include tax and credit); the
+assistant does not calculate a tax-adjusted profit or cash-flow statement.
+Branch stock results include only tracked branch balances.
+
+For broader natural-language classification optionally install and run Ollama
+locally on the same host as Express, pull a local structured-output-capable
+model (see https://docs.ollama.com/capabilities/structured-outputs), then set
+`AI_OLLAMA_MODEL` to the installed model tag in the server `.env`. Only the
+question is sent to the loopback model endpoint, never query results,
+credentials or database identifiers. The model chooses an allowlisted intent
+and period; the server computes and formats the answer. If the model is
+unavailable, common questions still work. Do not configure a cloud model tag
+or include private details in questions. There is no fine-tuning or chat
+history persistence in this release.
+
+Run `node --test tests/assistant.test.mjs` for the dependency-free unit and
+SQLite fixture tests (Node 22.13+); `npm test` includes the API integration
+checks when dependencies are installed. Review the model's intent accuracy
+on synthetic questions before enabling it for customers.

@@ -22,6 +22,7 @@ import { BranchesPage } from '@/pages/BranchesPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SubscriptionPage } from '@/pages/SubscriptionPage'
 import { SupportPage } from '@/pages/SupportPage'
+import { AssistantPage } from '@/pages/AssistantPage'
 
 export function App() {
   return (
@@ -50,6 +51,7 @@ export function App() {
             <Route path="purchases" element={<PurchasesPage />} />
             <Route path="expenses" element={<ExpensesPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="assistant" element={<AssistantPage />} />
             <Route path="employees" element={<EmployeesPage />} />
             <Route path="branches" element={<BranchesPage />} />
             <Route path="settings" element={<SettingsPage />} />

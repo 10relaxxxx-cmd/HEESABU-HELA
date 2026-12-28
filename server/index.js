@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
 import { db, getBusiness, businessId, audit, runWithContext } from './db.js'
 import { seedIfEmpty } from './seed.js'
+import { AI_ROLES, answerQuestion } from './ai/assistant.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -2675,6 +2676,21 @@ app.get('/api/reports', (req, res) => {
     productPerf: [...perfMap.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 10),
     slowMovers, inventoryVal, creditTotal, supplierSpend,
   })
+})
+
+// ---------- read-only business assistant ----------
+app.post('/api/ai/chat', requireRole(...AI_ROLES), requireActiveSubscription, async (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+      Object.keys(req.body).some((key) => !['message', 'branchId'].includes(key))) {
+    return res.status(400).json({ error: 'Only message and branchId are accepted.' })
+  }
+  const { status, ...result } = await answerQuestion(db, {
+    businessId: req.session.business_id,
+    role: req.role,
+    branchId: req.body.branchId,
+    message: req.body.message,
+  })
+  res.status(status).json(result)
 })
 
 // ---------- serve built frontend in production ----------

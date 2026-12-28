@@ -3,7 +3,7 @@ import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-route
 import {
   LayoutDashboard, ShoppingCart, Package, Boxes, Tags, ArrowLeftRight, Truck, ShoppingBag,
   Receipt, Users, HandCoins, Wallet, BarChart3, UserCog, Building2, Settings, CreditCard,
-  Search, Bell, Menu, X, AlertTriangle, ChevronDown, Crown, Headset,
+  Search, Bell, Menu, X, AlertTriangle, ChevronDown, Crown, Headset, Bot,
 } from 'lucide-react'
 import { useAppStore, isRestricted, daysLeft, subscriptionRestrictionMessage } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
@@ -44,6 +44,7 @@ const NAV_SECTIONS = [
     label: 'Insight & Team',
     items: [
       { to: '/app/reports', label: 'Reports', icon: BarChart3, roles: ['owner', 'admin', 'manager', 'accountant'] },
+      { to: '/app/assistant', label: 'Business Assistant', icon: Bot, roles: ['owner', 'admin', 'manager', 'accountant', 'inventory_manager'] },
       { to: '/app/employees', label: 'Employees', icon: UserCog, roles: ['owner', 'admin'] },
       { to: '/app/branches', label: 'Branches', icon: Building2, roles: ['owner', 'admin'] },
     ],
