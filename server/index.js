@@ -1,4 +1,4 @@
-// HESABU HELA API server — Express with provider-specific database access.
+// HELATRACK API server — Express with provider-specific database access.
 // All financial and inventory operations are transactional and computed
 // server-side. The frontend never dictates totals or stock quantities.
 
@@ -648,7 +648,7 @@ app.post('/api/auth/register', async (req, res, next) => {
     db.prepare("INSERT INTO subscriptions (business_id, plan_id, status, trial_ends_at, created_at) VALUES (?, ?, 'trial', ?, ?)")
       .run(newBid, trialPlan.id, trialEndsAt, trialStartedAt)
     db.prepare('INSERT INTO notifications (business_id, type, title, message) VALUES (?, ?, ?, ?)')
-      .run(newBid, 'welcome', 'Welcome to HESABU HELA', 'Your 7-day free trial has started. Add your products to begin selling.')
+      .run(newBid, 'welcome', 'Welcome to HELATRACK', 'Your 7-day free trial has started. Add your products to begin selling.')
     token = createSession(u.lastInsertRowid, newBid)
     audit(newBid, 'auth.register', 'businesses', newBid, { email })
     return normBusiness(db.prepare('SELECT * FROM businesses WHERE id = ?').get(newBid))
@@ -1223,7 +1223,7 @@ app.post('/api/support/tickets', async (req, res) => {
   const notificationStatus = await emailDelivery.send({
     to: process.env.SUPPORT_EMAIL,
     replyTo: email,
-    subject: `[HESABU HELA Support ${ticket.ticket_ref}] ${subject}`,
+    subject: `[HELATRACK Support ${ticket.ticket_ref}] ${subject}`,
     text: [
       `Ticket: ${ticket.ticket_ref}`,
       `Business: ${business?.name ?? 'Unknown'}`,
@@ -1376,7 +1376,7 @@ app.post('/api/support/tickets/:ticketRef/responses', requireRole(...ADMIN_ROLES
   const notificationStatus = await emailDelivery.send({
     to: response.contact_email,
     replyTo: process.env.SUPPORT_EMAIL,
-    subject: `[HESABU HELA Support ${response.ticket_ref}] A response to your ticket`,
+    subject: `[HELATRACK Support ${response.ticket_ref}] A response to your ticket`,
     text: `A business administrator has responded to ticket ${response.ticket_ref}:\n\n${message}`,
   })
   db.transaction(() => {
@@ -3489,7 +3489,7 @@ function registerShutdownHandlers() {
 }
 
 function reportStartupFailure() {
-  console.error('HESABU HELA server startup failed. Check the hosting configuration.')
+  console.error('HELATRACK server startup failed. Check the hosting configuration.')
   process.exitCode = 1
 }
 
@@ -3509,7 +3509,7 @@ export function startServer() {
     const onListening = () => {
       candidate.removeListener('error', onError)
       registerShutdownHandlers()
-      console.log(`HESABU HELA API listening on http://0.0.0.0:${PORT}`)
+      console.log(`HELATRACK API listening on http://0.0.0.0:${PORT}`)
       resolve(candidate)
     }
     const onError = (error) => {

@@ -23,3 +23,6 @@
 - No live site, customer data, checkout posting, migrations, payments, or AI-provider calls involved.
 - Follow-up: validate physical devices and keyboard/screen-reader accessibility, inspect remaining inventory, reports, subscription and settings screens, optimize route-level code splitting, do full staging checkout/branch-stock test and obtain owner approval.
 - This branch builds on pending release-verification PR #3. It is not a substitute for the outstanding Groq, MariaDB and OCR release gates.
+
+## Owner rebrand — 28 December 2026
+The brand is now **HELATRACK** (exact spelling). The intended domain is helatrack.co.ke, pending availability and registration. Preserve the forest/emerald palette, original application flows, seven-day trial and database compatibility. Prior HESABU HELA references above are historical.

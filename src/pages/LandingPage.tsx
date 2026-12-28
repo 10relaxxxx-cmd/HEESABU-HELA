@@ -75,7 +75,7 @@ const FEATURES = [
 ]
 
 const FAQS = [
-  { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. Use the browser on your preferred device.' },
+  { q: 'Do I need to install anything?', a: 'No. HELATRACK runs in any modern browser — laptop, tablet or phone. Use the browser on your preferred device.' },
   { q: 'What happens after my 7-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, business features are restricted until you renew or contact support.' },
   { q: 'How does subscription payment work?', a: 'Payment options depend on server configuration. The development simulator is not a real M-Pesa payment, and live Daraja payments are currently disabled.' },
   { q: 'Can I run more than one branch?', a: 'Branch access depends on your plan. Review the current plan details above or contact us if you need help choosing.' },
@@ -149,7 +149,7 @@ export function LandingPage() {
         <div className="max-w-7xl mx-auto px-5 h-[68px] flex items-center gap-4">
           <div className="flex items-center gap-2.5">
             <img src="/brand-mark.png" alt="" className="h-9 w-9 rounded-lg" />
-            <span className="font-extrabold text-lg tracking-tight text-forest">HESABU <span className="text-brand-600">HELA</span></span>
+            <span className="font-extrabold text-lg tracking-tight text-forest">HELA<span className="text-brand-600">TRACK</span></span>
           </div>
           <nav className="hidden xl:flex items-center gap-6 ml-6 text-[14px] font-medium text-ink-600">
             <a href="#about" className="hover:text-ink-900 transition">About</a>
@@ -245,7 +245,7 @@ export function LandingPage() {
             })}
           </div>
           <div>
-            <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">About HESABU HELA</p>
+            <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">About HELATRACK</p>
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">
               A clearer view of your shop, every day.
             </h2>
@@ -424,9 +424,9 @@ export function LandingPage() {
           <div className="absolute -bottom-20 -left-10 w-72 h-72 rounded-full bg-brand-400/20 blur-3xl" />
           <div className="relative">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Ready to own every number?</h2>
-            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Bring your retail operations together with HESABU HELA. Start with a 7-day free trial — no card required.</p>
+            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Bring your retail operations together with HELATRACK. Start with a 7-day free trial — no card required.</p>
             <button onClick={() => navigate('/signup')} className="mt-8 inline-flex items-center gap-2 px-8 py-4 bg-white text-brand-700 font-extrabold rounded-xl shadow-lift hover:shadow-pop transition text-[15px]">
-              Open HESABU HELA <ArrowRight size={18} />
+              Open HELATRACK <ArrowRight size={18} />
             </button>
           </div>
         </div>
@@ -439,7 +439,7 @@ export function LandingPage() {
             <div>
               <div className="flex items-center gap-2.5">
                 <img src="/brand-mark.png" alt="" className="h-9 w-9 rounded-lg" />
-                <span className="font-extrabold text-lg tracking-tight text-forest">HESABU <span className="text-brand-600">HELA</span></span>
+                <span className="font-extrabold text-lg tracking-tight text-forest">HELA<span className="text-brand-600">TRACK</span></span>
               </div>
               <p className="text-[13.5px] text-ink-500 mt-4 leading-relaxed max-w-xs">The retail management platform built for Kenyan businesses. Run your business. Own every number.</p>
             </div>
@@ -474,7 +474,7 @@ export function LandingPage() {
             </div>
           </div>
           <div className="mt-12 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-center gap-3 text-[13px] text-ink-400">
-            <p>© {new Date().getFullYear()} HESABU HELA. All rights reserved.</p>
+            <p>© {new Date().getFullYear()} HELATRACK. All rights reserved.</p>
           </div>
         </div>
       </footer>

@@ -55,15 +55,15 @@ function safeErrorCode(error) {
 
 export function createOtpEmail(code) {
   if (!/^\d{6}$/.test(code)) throw new TypeError('Email verification code must contain six digits.')
-  const subject = 'Your HESABU HELA verification code'
+  const subject = 'Your HELATRACK verification code'
   const expiry = `${EMAIL_OTP_VALIDITY_MINUTES} minutes`
   const text = [
-    'HESABU HELA',
+    'HELATRACK',
     '',
-    'Use this code to verify your HESABU HELA email address:',
+    'Use this code to verify your HELATRACK email address:',
     code,
     '',
-    `This code expires in ${expiry}. Never share this code with anyone, including HESABU HELA support.`,
+    `This code expires in ${expiry}. Never share this code with anyone, including HELATRACK support.`,
     'If you did not request it, you can ignore this email.',
   ].join('\n')
   const html = `<!doctype html>
@@ -72,15 +72,15 @@ export function createOtpEmail(code) {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 12px">
       <tr><td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#fff;border-radius:16px;overflow:hidden">
-          <tr><td style="background:#047857;padding:24px 32px;color:#fff;font-size:20px;font-weight:700">HESABU HELA</td></tr>
+          <tr><td style="background:#047857;padding:24px 32px;color:#fff;font-size:20px;font-weight:700">HELATRACK</td></tr>
           <tr><td style="padding:32px">
             <h1 style="margin:0 0 12px;font-size:22px">Verify your email</h1>
             <p style="margin:0 0 24px;color:#475569;line-height:1.6">Enter this one-time code to finish setting up your account.</p>
             <div style="padding:18px;text-align:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;color:#065f46;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div>
-            <p style="margin:24px 0 0;color:#475569;line-height:1.6">This code expires in <strong>${expiry}</strong>. Never share this code with anyone, including HESABU HELA support.</p>
+            <p style="margin:24px 0 0;color:#475569;line-height:1.6">This code expires in <strong>${expiry}</strong>. Never share this code with anyone, including HELATRACK support.</p>
             <p style="margin:12px 0 0;color:#475569;line-height:1.6">If you did not request it, you can safely ignore this email.</p>
           </td></tr>
-          <tr><td style="padding:16px 32px;background:#f8fafc;color:#64748b;font-size:12px">HESABU HELA · Secure business management</td></tr>
+          <tr><td style="padding:16px 32px;background:#f8fafc;color:#64748b;font-size:12px">HELATRACK · Secure business management</td></tr>
         </table>
       </td></tr>
     </table>
@@ -122,7 +122,7 @@ export function createSmtpMailer({
       if (typeof to !== 'string' || !EMAIL_PATTERN.test(to)) return 'not_configured'
       try {
         await transporter.sendMail({
-          from: { name: 'HESABU HELA', address: config.from },
+          from: { name: 'HELATRACK', address: config.from },
           to,
           ...(replyTo ? { replyTo } : {}),
           subject,

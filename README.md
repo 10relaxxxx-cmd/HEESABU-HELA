@@ -1,4 +1,4 @@
-# HESABU HELA — Web POS System
+# HELATRACK — Smart Business Management
 
 A fullstack retail management platform for the Kenyan market.
 
@@ -185,7 +185,7 @@ payment row IDs; it never deletes or merges payment history.
 - [x] Browser E2E — `node e2e-checklist.mjs` (signup → POS → branches → transfers → reports → subscription → sign-out → 401 guard → sign-in)
 - [ ] Storage buckets for product images / receipts / logos
 - [ ] Email notifications (SMTP)
-- [ ] Deployment + custom domain hesabuhela.co.ke
+- [ ] Deployment + custom domain helatrack.co.ke
 - [ ] Rate limiting on sensitive endpoints
 
 ### Phase 10 — Stop-ship Hardening ✅
@@ -376,5 +376,5 @@ evaluation and cPanel staging workflow, see [Groq and cPanel setup](./Groq-cPane
 Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
 
-### HESABU HELA product roadmap
-The selected public domain is **helapos.co.ke** (registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.
+### HELATRACK product roadmap
+The intended public domain is **helatrack.co.ke** (availability, registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.

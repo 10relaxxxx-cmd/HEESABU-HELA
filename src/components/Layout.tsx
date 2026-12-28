@@ -136,7 +136,7 @@ export function AppLayout() {
             <img src="/brand-mark.png" alt="" className="h-10 w-10 object-contain" />
           </div>
           <div>
-            <p className="font-bold text-white leading-tight tracking-tight text-[16px]">HESABU <span className="text-brand-400">HELA</span></p>
+            <p className="font-bold text-white leading-tight tracking-tight text-[16px]">HELA<span className="text-brand-400">TRACK</span></p>
             <p className="text-[11px] text-white/50 leading-tight">Sell • Track • Grow</p>
           </div>
           <button className="ml-auto flex h-11 w-11 items-center justify-center text-white/70 hover:text-white lg:hidden" onClick={() => { setSidebarOpen(false); sidebarTriggerRef.current?.focus() }} aria-label="Close menu">

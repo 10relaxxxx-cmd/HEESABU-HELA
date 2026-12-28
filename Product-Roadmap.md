@@ -1,5 +1,5 @@
-# HESABU HELA — release roadmap
-Product name HESABU HELA, intended public domain helapos.co.ke, developed by Vick Builds. Seven-day trial. Domain registration, DNS and HTTPS are not verified.
+# HELATRACK — release roadmap
+Product name HELATRACK, intended public domain helatrack.co.ke, developed by Vick Builds. Seven-day trial. Domain availability, registration, DNS and HTTPS are not verified. This rebrand supersedes the former HESABU HELA display name.
 
 ## This draft adds
 - Public web manifest and offline navigation fallback; no offline authentication or authenticated API cache.

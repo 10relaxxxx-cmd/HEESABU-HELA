@@ -1,4 +1,4 @@
-// Shared harness for the HESABU HELA API test suite.
+// Shared harness for the HELATRACK API test suite.
 // Env MUST be set before the server module is imported (it opens the DB at load).
 import os from 'node:os'
 import path from 'node:path'

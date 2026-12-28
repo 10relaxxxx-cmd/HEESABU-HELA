@@ -100,7 +100,7 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
     )
     await tx.execute(
       'INSERT INTO notifications (business_id, type, title, message) VALUES (?, ?, ?, ?)',
-      [businessId, 'welcome', 'Welcome to HESABU HELA', 'Your 7-day free trial has started. Add your products to begin selling.']
+      [businessId, 'welcome', 'Welcome to HELATRACK', 'Your 7-day free trial has started. Add your products to begin selling.']
     )
     await writeAudit(tx, businessId, auditAction, 'businesses', businessId, { email })
 

@@ -88,7 +88,7 @@ export function AdjustmentsPage() {
         <Card className="p-6">
           <h3 className="font-semibold text-ink-900 flex items-center gap-2 mb-4"><Info size={18} className="text-brand-600" /> How stock works</h3>
           <ul className="space-y-3 text-sm text-ink-700">
-            <li><strong>Initial stock</strong> — opening balances when you start using HESABU HELA.</li>
+            <li><strong>Initial stock</strong> — opening balances when you start using HELATRACK.</li>
             <li><strong>Received</strong> — stock arriving from a supplier or delivery.</li>
             <li><strong>Damaged</strong> — expired, broken or spoiled goods removed from shelves.</li>
             <li><strong>Adjustment / Correction</strong> — fix counts after a physical stocktake.</li>

@@ -1,4 +1,4 @@
-// HESABU HELA backend database layer (SQLite via better-sqlite3).
+// HELATRACK backend database layer (SQLite via better-sqlite3).
 // Mirrors the PostgreSQL schema in supabase/migrations/0001_initial_schema.sql,
 // adapted for a single-tenant fullstack deployment. All financial and inventory
 // writes happen inside transactions on the server — never trusted from the client.
