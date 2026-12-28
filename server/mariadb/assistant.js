@@ -1,5 +1,8 @@
 import crypto from 'node:crypto'
 import { Router } from 'express'
+import { resolveInsight, runInsight, mayUseCatalogue } from './assistant-insights.js'
+import { scanReceipt } from './assistant-ocr.js'
+import { retailLanguageGuidance } from './assistant-language.js'
 import {
   decimal,
   decimalAdd,
@@ -26,7 +29,9 @@ You may only classify read-only product/inventory questions or prepare proposed 
 Never invent product names, prices, quantities, categories, SKUs, barcodes, branches, or stock facts. Represent every missing value as null and ask a concise follow-up question. Product creation requires both cost and selling prices; opening stock is optional. Only use categories/branches explicitly named by the user.
 For product searches, low/out-of-stock lists, category lists, recent stock movements, and inventory summaries, choose a supported read-only query. Do not invent query results.
 For product changes, identify the product by its name, SKU, or barcode as given. If ambiguous, ask for clarification. Use create_product for each requested new product (maximum 50); stock_change for add/remove/set stock; price_change for selling and/or cost price changes.
-Use short replies in the user's language. Return only the required JSON object.`
+Use short replies in the user's language. Return only the required JSON object.
+
+${retailLanguageGuidance}`
 
 const actionSchema = {
   type: 'object',
@@ -201,7 +206,7 @@ function providerConfig(env) {
   return { provider, key, model, url: url.toString() }
 }
 
-async function requestPlan({ env, fetchImpl, message, history }) {
+export async function requestPlan({ env, fetchImpl, message, history }) {
   const config = providerConfig(env)
   if (!config) {
     throw error(503, 'The AI Product Assistant is unavailable because its server-side provider is not configured.')
@@ -257,7 +262,7 @@ function requestHistory(value) {
   if (!Array.isArray(value)) return []
   return value
     .slice(-MAX_HISTORY_TURNS)
-    .filter((turn) => turn && ['user', 'assistant'].includes(turn.role) && typeof turn.content === 'string')
+    .filter((turn) => turn && turn.role === 'user' && typeof turn.content === 'string')
     .map((turn) => ({ role: turn.role, content: turn.content.trim().slice(0, MAX_HISTORY_LENGTH) }))
 }
 
@@ -592,7 +597,7 @@ function assertRequestId(value) {
 }
 
 function prefersSwahili(message) {
-  return /\b(onyesha|nionyeshe|orodha|bidhaa|tafuta|ongeza|punguza|bei|ngapi|zote|zilizo|kwenye|stock|mabadiliko|hivi karibuni|muhtasari)\b/i
+  return /\b(onyesha|nionyeshe|orodha|bidhaa|tafuta|ongeza|punguza|bei|ngapi|zote|zilizo|kwenye|nimenunua|nimeongeza|nunua|kuuza|weka|maziwa|mabadiliko|hivi karibuni|muhtasari)\b/i
     .test(message)
 }
 
@@ -1003,6 +1008,13 @@ export function createMariaDbAssistantRouter({
   const router = Router()
   const isRateLimited = requestRateLimiter()
 
+  router.post('/api/assistant/scan', assistantRoute(async (req, res) => {
+    const { bid, userId } = assertRequestContext(req, businessId)
+    if (!mayUseCatalogue(req.role)) throw error(403, 'Your role cannot scan product receipts.')
+    if (isRateLimited(`${bid}:${userId}`, now())) throw error(429, 'Too many requests. Wait a minute and try again.')
+    res.json(await scanReceipt({ image: req.body?.image, mime: req.body?.mime, env }))
+  }))
+
   router.post('/api/assistant/propose', assistantRoute(async (req, res) => {
     const { bid, userId } = assertRequestContext(req, businessId)
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
@@ -1011,6 +1023,12 @@ export function createMariaDbAssistantRouter({
       throw error(413, `Assistant messages must be ${MAX_MESSAGE_LENGTH} characters or fewer.`)
     }
     const requestId = assertRequestId(req.body?.requestId)
+    const insight = resolveInsight(message, requestHistory(req.body?.history))
+    if (insight) {
+      if (isRateLimited(`${bid}:${userId}`, now())) throw error(429, 'Too many requests. Wait a minute and try again.')
+      return res.json(await runInsight(database, { bid, role: req.role, branchId: req.body?.branchId ?? null, ...insight, now: new Date(now()) }))
+    }
+    if (!mayUseCatalogue(req.role)) throw error(403, 'Your role can ask supported read-only financial questions only.')
     const requestHash = crypto.createHash('sha256').update(message).digest('hex')
     const existing = await findExistingRequest(database, bid, userId, requestId)
     if (existing) return res.json(replayResponse(existing, requestHash))

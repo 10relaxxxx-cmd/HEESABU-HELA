@@ -253,6 +253,8 @@ change. The assistant uses `/api/assistant/propose`, `/api/assistant/confirm`,
 and `/api/assistant/cancel` on the existing same-origin API. With no provider
 credentials configured, it returns a clear unavailable response.
 
+Use ordinary language, for example: `I bought 50 packets of unga at 120 bob each. Sell them at 150.` The assistant uses synthetic English/Kiswahili examples in `server/mariadb/assistant-language.js` to guide structured output. An ambiguous add request or unclear package conversion must be clarified; all mutations still require review. These examples are prompt guidance, not model fine-tuning. Run `node --test tests/assistant-language.test.mjs` for offline guidance and trial-policy checks. Real provider interpretation should be evaluated against the examples before deployment.
+
 Migration `008_ai_assistant_operations.sql` adds the MariaDB-only, tenant/user-
 scoped proposal and idempotency store. It has not been executed; review and
 apply it through the existing guarded MariaDB migration process before enabling
@@ -300,3 +302,48 @@ npx tsc -b && npm run build # type-check + production bundle
 
 PostgreSQL integration tests run only when `POSTGRES_TEST_DATABASE_URL` is
 explicitly provided for a disposable database. They are skipped otherwise.
+
+### Conversational reporting, voice and receipts (draft extension)
+
+Supported read-only shortcut questions include `Sales today`, `Nimeuza ngapi leo`,
+`Faida mwezi huu`, `Expenses last 7 days`, `Top products last 30 days`,
+`Restock suggestions`, `Sales forecast`, `How long is the free trial?` and
+`How do I add a product?`. A period-free financial question asks for a date range;
+reply `today`, `yesterday`, `last 7 days`, `last 30 days` or `this month`.
+These supported shortcuts are calculated locally, without calling the AI model.
+Reports use the business timezone and current branch selection (or all branches),
+with tenant and role validation on the server. Confirm the production MariaDB
+session and stored sale timestamps are UTC before using calendar reporting.
+Completed sales only; profit excludes recorded sales tax, unlike the current
+Reports page, and is an estimate based on recorded expenses and historical
+item costs. The forecast is a 14-complete-day daily average projected over seven
+days, not a trained forecasting model. Restock suggestions only restore the
+configured minimum and never place orders. This is not a full accounting report.
+
+Owners/admins/managers/accountants can view financial insights; inventory managers
+can view catalogue/stock information but not financial insights. Accountants
+cannot propose or confirm catalogue mutations. The existing active trial or
+subscription gate still applies. New registrations retain exactly seven days.
+
+Optional browser speech recognition uses English (Kenya) or Kiswahili and fills
+the editable message only. Support depends on browser/device and speech service;
+voice audio may be processed by that service. Dictation never submits a request
+or confirms an operation automatically. Use text input if unsupported.
+
+Receipt scan accepts only JPEG/PNG up to 2 MB, with bounded dimensions and one
+local OCR task at a time. It is disabled until `ASSISTANT_OCR_ENABLED=1` is set
+on a host with a trusted, patched Tesseract installation and English data.
+For production, isolate the OCR worker with OS-level resource limits and confirm
+that the reverse proxy permits the bounded upload. No external OCR provider or
+receipt storage is used. Scanned text is editable; redact private details before
+sending it to the configured AI provider. Scanning never creates sales, expenses
+or purchases. The product assistant can propose catalogue changes from reviewed
+text only, following the original confirmation workflow. Manually paste text if
+OCR is unavailable. Actual invoice parsing and purchase posting are not included.
+
+Offline verification: `node --test tests/assistant-insights.test.mjs tests/assistant-ocr.test.mjs tests/assistant-evaluation.test.mjs tests/assistant-language.test.mjs`.
+The held-out synthetic evaluation set contains 16 cases. To test the actual
+configured provider, explicitly run `node --env-file-if-exists=.env scripts/evaluate-assistant.mjs --run-provider`;
+this may incur provider charges. The script sends synthetic requests only and
+reports pass/fail without opening a database. Prompt examples are not trained model
+weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.

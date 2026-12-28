@@ -211,7 +211,8 @@ export function createMariaDbBusinessRouter({
     if (req.method === 'GET' || req.method === 'HEAD') return next()
     const path = req.path
     let allowed
-    if (/^\/api\/(assistant\/|categories|products|inventory\/(adjust|transfer))/.test(path)) allowed = CATALOG_ROLES
+    if (path === '/api/assistant/propose') allowed = new Set([...CATALOG_ROLES, ...OPS_ROLES])
+    else if (/^\/api\/(assistant\/|categories|products|inventory\/(adjust|transfer))/.test(path)) allowed = CATALOG_ROLES
     else if (path === '/api/sales/checkout') allowed = SELL_ROLES
     else if (/^\/api\/customers(\/|$)/.test(path)) allowed = SELL_ROLES
     else if (/^\/api\/(suppliers|expense-categories|expenses)(\/|$)/.test(path)) allowed = OPS_ROLES

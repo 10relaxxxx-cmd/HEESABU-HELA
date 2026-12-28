@@ -377,7 +377,7 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-      {!restricted && ['owner', 'admin', 'manager', 'inventory_manager'].includes(role) && <AssistantWidget />}
+      {!restricted && business && profile && ['owner', 'admin', 'manager', 'inventory_manager', 'accountant'].includes(role) && <AssistantWidget key={`${business.id}:${profile.id}:${role}:${activeBranchId ?? ''}`} role={role} branchId={activeBranchId == null || activeBranchId === '' ? null : Number(activeBranchId)} />}
     </div>
   )
 }
