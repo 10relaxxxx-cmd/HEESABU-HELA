@@ -781,6 +781,8 @@ test('Swahili and English requests are passed to the configured provider using a
   assert.equal(response.body.rows[0].name, 'Sukari')
   assert.match(response.body.reply, /Bidhaa 1 ziko/)
   assert.match(server.calls[0].messages[0].content, /everyday Kenyan Swahili/)
+  assert.match(server.calls[0].messages[0].content, /50 packets of unga at 120 bob each/)
+  assert.match(server.calls[0].messages[0].content, /Do not silently convert cartons/)
   assert.equal(server.calls[0].response_format.json_schema.strict, true)
   assert.match(server.calls[0].messages.at(-1).content, /Nionyeshe bidhaa/)
 })

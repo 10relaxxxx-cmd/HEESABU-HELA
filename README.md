@@ -253,6 +253,8 @@ change. The assistant uses `/api/assistant/propose`, `/api/assistant/confirm`,
 and `/api/assistant/cancel` on the existing same-origin API. With no provider
 credentials configured, it returns a clear unavailable response.
 
+Use ordinary language, for example: `I bought 50 packets of unga at 120 bob each. Sell them at 150.` The assistant uses synthetic English/Kiswahili examples in `server/mariadb/assistant-language.js` to guide structured output. An ambiguous add request or unclear package conversion must be clarified; all mutations still require review. These examples are prompt guidance, not model fine-tuning. Run `node --test tests/assistant-language.test.mjs` for offline guidance and trial-policy checks. Real provider interpretation should be evaluated against the examples before deployment.
+
 Migration `008_ai_assistant_operations.sql` adds the MariaDB-only, tenant/user-
 scoped proposal and idempotency store. It has not been executed; review and
 apply it through the existing guarded MariaDB migration process before enabling

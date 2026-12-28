@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { Router } from 'express'
+import { retailLanguageGuidance } from './assistant-language.js'
 import {
   decimal,
   decimalAdd,
@@ -26,7 +27,9 @@ You may only classify read-only product/inventory questions or prepare proposed 
 Never invent product names, prices, quantities, categories, SKUs, barcodes, branches, or stock facts. Represent every missing value as null and ask a concise follow-up question. Product creation requires both cost and selling prices; opening stock is optional. Only use categories/branches explicitly named by the user.
 For product searches, low/out-of-stock lists, category lists, recent stock movements, and inventory summaries, choose a supported read-only query. Do not invent query results.
 For product changes, identify the product by its name, SKU, or barcode as given. If ambiguous, ask for clarification. Use create_product for each requested new product (maximum 50); stock_change for add/remove/set stock; price_change for selling and/or cost price changes.
-Use short replies in the user's language. Return only the required JSON object.`
+Use short replies in the user's language. Return only the required JSON object.
+
+${retailLanguageGuidance}`
 
 const actionSchema = {
   type: 'object',
@@ -592,7 +595,7 @@ function assertRequestId(value) {
 }
 
 function prefersSwahili(message) {
-  return /\b(onyesha|nionyeshe|orodha|bidhaa|tafuta|ongeza|punguza|bei|ngapi|zote|zilizo|kwenye|stock|mabadiliko|hivi karibuni|muhtasari)\b/i
+  return /\b(onyesha|nionyeshe|orodha|bidhaa|tafuta|ongeza|punguza|bei|ngapi|zote|zilizo|kwenye|nimenunua|nimeongeza|nunua|kuuza|weka|maziwa|mabadiliko|hivi karibuni|muhtasari)\b/i
     .test(message)
 }
 

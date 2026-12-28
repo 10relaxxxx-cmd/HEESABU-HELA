@@ -54,7 +54,8 @@ type AssistantResponse = {
 }
 
 const SUGGESTIONS = [
-  'Add Coca-Cola 500ml, cost 45, selling 60, opening stock 30',
+  'I bought 50 packets of unga at 120 bob each. Sell them at 150.',
+  'Ongeza bidhaa mpya sukari, kilo 20, nunua 140, uza 170 kwa kilo.',
   'Show products running low on stock',
   'Onyesha bidhaa zenye stock kidogo',
   'Search products by name, SKU or barcode',
@@ -100,7 +101,7 @@ export function AssistantWidget({ onCatalogChange }: { onCatalogChange?: () => v
   const [operationId, setOperationId] = useState<string | null>(null)
   const [actions, setActions] = useState<ProposedAction[]>([])
   const [messages, setMessages] = useState<AssistantMessage[]>([
-    message('assistant', 'Hi! I can help manage products, stock and prices. I will show every change for your review before saving.'),
+    message('assistant', 'Hi! Tell me about products, stock or prices in everyday English or Kiswahili. I will show changes for review before saving.'),
   ])
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
