@@ -1,5 +1,5 @@
 // Demo seed data — creates one business with realistic Kenyan retail data so
-// every module is demonstrable out of the box. Delete data/hesabuhela.db to reset.
+// every module is demonstrable out of the box. Delete data/helatrak.db to reset.
 // This is development seed data only; production deployments start empty.
 
 import { db, getBusiness } from './db.js'

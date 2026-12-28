@@ -1612,7 +1612,7 @@ export function createMariaDbBusinessRouter({
     const notificationStatus = await deliverSupportEmail({
       to: supportEmail,
       replyTo: input.email,
-      subject: `[HESABU HELA Support ${ticket.ticket_ref}] ${input.subject}`,
+      subject: `[HELATRAK Support ${ticket.ticket_ref}] ${input.subject}`,
       text: [
         `Ticket: ${ticket.ticket_ref}`,
         `Business: ${ticket.business_name}`,
@@ -1738,7 +1738,7 @@ export function createMariaDbBusinessRouter({
     const notificationStatus = await deliverSupportEmail({
       to: response.contact_email,
       replyTo: supportEmail,
-      subject: `[HESABU HELA Support ${response.ticket_ref}] A response to your ticket`,
+      subject: `[HELATRAK Support ${response.ticket_ref}] A response to your ticket`,
       text: `A business administrator has responded to ticket ${response.ticket_ref}:\n\n${message}`,
     })
     await database.execute(

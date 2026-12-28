@@ -28,6 +28,8 @@ test('brand, seven-day progress, catalogue search and mobile cart work with synt
     await setup(page)
     await page.goto(url)
     await page.getByRole('heading',{name:'Sell with confidence. Know your numbers.'}).waitFor()
+    assert.match(await page.title(), /HELATRAK/)
+    await page.getByText('HELATRAK',{exact:true}).first().waitFor()
     await page.waitForFunction(()=>Array.from(document.images).every(i=>i.complete && i.naturalWidth>0))
     assert.ok(await page.getByRole('button',{name:'Start your 7-day free trial'}).isVisible())
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))

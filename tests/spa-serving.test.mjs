@@ -20,7 +20,7 @@ test('serves the React app and keeps unknown API paths out of the SPA fallback',
 
   const health = await fetch(`${base}/api/health`)
   assert.equal(health.status, 200)
-  assert.deepEqual(await health.json(), { ok: true, service: 'hesabuhela-api' })
+  assert.deepEqual(await health.json(), { ok: true, service: 'helatrak-api' })
 
   const protectedApi = await fetch(`${base}/api/products`)
   assert.equal(protectedApi.status, 401)

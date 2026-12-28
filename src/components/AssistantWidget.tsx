@@ -248,7 +248,7 @@ export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owne
         <section
           ref={panelRef}
           role="dialog"
-          aria-label="HESABU HELA AI Product Assistant"
+          aria-label="HELATRAK AI Product Assistant"
           className="fixed inset-x-2 bottom-2 z-50 flex h-[min(760px,calc(100dvh-1rem))] flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-pop sm:inset-x-auto sm:bottom-6 sm:right-6 sm:h-[min(720px,calc(100dvh-3rem))] sm:w-[min(540px,calc(100vw-3rem))]"
         >
           <header className="flex items-center gap-3 bg-forest px-4 py-3 text-white">
@@ -256,7 +256,7 @@ export function AssistantWidget({ onCatalogChange, branchId = null, role = 'owne
               <Sparkles size={18} />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold leading-tight">HESABU HELA Assistant</p>
+              <p className="text-sm font-bold leading-tight">HELATRAK Assistant</p>
               <p className="text-xs text-white/70">{catalogue ? 'Products · Stock · Prices' : 'Read-only business reports'}</p>
               <p className="text-xs text-white/70">{branchId ? 'Insights use the selected branch; product edits require branch review.' : 'Insights cover all branches.'}</p>
             </div>

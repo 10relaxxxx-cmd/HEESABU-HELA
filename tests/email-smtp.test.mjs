@@ -29,12 +29,12 @@ test('SMTP config requires complete authenticated implicit TLS settings on port 
 
 test('OTP email is branded, includes expiry, and accepts only six-digit codes', () => {
   const message = createOtpEmail('004271')
-  assert.equal(message.subject, 'Your HESABU HELA verification code')
-  assert.match(message.text, /HESABU HELA/)
+  assert.equal(message.subject, 'Your HELATRAK verification code')
+  assert.match(message.text, /HELATRAK/)
   assert.match(message.text, /004271/)
   assert.match(message.text, /expires in 10 minutes/)
   assert.match(message.text, /Never share this code/)
-  assert.match(message.html, /HESABU HELA/)
+  assert.match(message.html, /HELATRAK/)
   assert.match(message.html, /expires in <strong>10 minutes<\/strong>/)
   assert.match(message.html, /Never share this code/)
   assert.throws(() => createOtpEmail('4271'), /six digits/)
@@ -76,12 +76,12 @@ test('SMTP mailer uses authenticated secure transport and sends OTP content', as
   })
   assert.equal(sent, 'sent')
   assert.deepEqual(mailOptions.from, {
-    name: 'HESABU HELA',
+    name: 'HELATRAK',
     address: 'biz@kinyua.co.ke',
   })
   assert.equal(mailOptions.to, 'owner@example.test')
   assert.match(mailOptions.text, /004271/)
-  assert.match(mailOptions.html, /HESABU HELA/)
+  assert.match(mailOptions.html, /HELATRAK/)
   mailer.close()
   assert.equal(closeCount, 1)
 })

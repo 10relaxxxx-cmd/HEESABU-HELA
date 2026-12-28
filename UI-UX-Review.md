@@ -1,10 +1,10 @@
-# Hesabu Hela — brand and UI/UX review
+# HELATRAK — brand and UI/UX review
 
-## Brand direction (proposed)
-- Name: HESABU HELA. Keep existing product spelling in the interface.
-- Symbol: H/check-mark monogram, forest green #063e28, gold accent.
+## Brand direction
+- Name: HELATRAK. Public domain helatrak.co.ke.
+- Symbol: H/check-mark monogram, forest green #063e28, mint accent.
 - Primary action color #087746, light green surfaces, neutral ink #101828.
-- Logo is original AI-generated concept art, optimized as a 256px PNG. It is used by the landing page, sign-in/register, sidebar and browser favicon. The generated shop photograph is an illustrative marketing asset, not a customer endorsement.
+- Logo is original AI-generated concept art, optimized as 256px and 512px PNG assets. It is used by the landing page, sign-in/register, sidebar and browser favicon. The generated shop photograph is an illustrative marketing asset, not a customer endorsement.
 - Brand approval and trademark clearance remain with the owner.
 
 ## Findings and changes
@@ -23,3 +23,6 @@
 - No live site, customer data, checkout posting, migrations, payments, or AI-provider calls involved.
 - Follow-up: validate physical devices and keyboard/screen-reader accessibility, inspect remaining inventory, reports, subscription and settings screens, optimize route-level code splitting, do full staging checkout/branch-stock test and obtain owner approval.
 - This branch builds on pending release-verification PR #3. It is not a substitute for the outstanding Groq, MariaDB and OCR release gates.
+
+## Owner rebrand — 28 December 2026
+The brand is now **HELATRAK** (exact spelling). The intended domain is helatrak.co.ke, payment confirmed; domain activation pending. Preserve the forest/emerald palette, original application flows, seven-day trial and database compatibility. Original UI/UX work preceded final naming; the latest brand assets are used throughout.

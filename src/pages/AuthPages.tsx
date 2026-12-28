@@ -270,7 +270,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
               <img src="/brand-mark.png" alt="" className="h-full w-full object-contain" />
             </span>
             <span>
-              <span className="block text-base font-black tracking-[0.12em] text-white">HESABU HELA</span>
+              <span className="block text-base font-black tracking-[0.12em] text-white">HELATRAK</span>
               <span className="mt-0.5 block text-[10px] font-semibold tracking-[0.22em] text-emerald-200/80">SELL · TRACK · GROW</span>
             </span>
           </Link>
@@ -348,7 +348,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-md">
                 <img src="/brand-mark.png" alt="" className="h-full w-full object-contain" />
               </span>
-              <span className="text-sm font-black tracking-[0.1em]">HESABU HELA</span>
+              <span className="text-sm font-black tracking-[0.1em]">HELATRAK</span>
             </Link>
             <Link to="/" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/30">
               <ArrowLeft size={15} /> Home
@@ -391,7 +391,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                         : 'A six-digit code was sent to your email. Enter it below to verify your account.'
                     : isRegister
                       ? 'Start your 7-day free trial. No card required.'
-                      : 'Sign in to your HESABU HELA workspace.'}
+                      : 'Sign in to your HELATRAK workspace.'}
                 </p>
               </div>
 
@@ -558,7 +558,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                   {isRegister ? (
                     <>Already have an account? <Link to="/signin" className="font-semibold text-emerald-800 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15">Sign in</Link></>
                   ) : (
-                    <>New to HESABU HELA? <Link to="/signup" className="font-semibold text-emerald-800 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15">Register your business</Link></>
+                    <>New to HELATRAK? <Link to="/signup" className="font-semibold text-emerald-800 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15">Register your business</Link></>
                   )}
                 </div>
               )}
@@ -585,7 +585,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
               </a>
             </div>
             <p className="mt-5 pb-2 text-center text-[11px] font-medium text-slate-400">
-              © {new Date().getFullYear()} HESABU HELA · <a href="mailto:biz@kinyua.co.ke" className="underline-offset-2 hover:text-emerald-800 hover:underline">biz@kinyua.co.ke</a>
+              © {new Date().getFullYear()} HELATRAK · <a href="mailto:biz@kinyua.co.ke" className="underline-offset-2 hover:text-emerald-800 hover:underline">biz@kinyua.co.ke</a>
             </p>
           </div>
         </main>

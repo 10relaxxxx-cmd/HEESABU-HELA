@@ -24,29 +24,29 @@ test('frontend directory uses FRONTEND_DIST_DIR and deployment-safe defaults', (
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'production', FRONTEND_DIST_DIR: 'C:\\deploy\\frontend' },
-      serverDirectory: 'C:\\deploy\\hesabuhela-api\\server',
+      serverDirectory: 'C:\\deploy\\helatrak-api\\server',
     }),
     path.resolve('C:\\deploy\\frontend')
   )
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'production' },
-      serverDirectory: path.join(os.tmpdir(), 'silverbo', 'hesabuhela-api', 'server'),
+      serverDirectory: path.join(os.tmpdir(), 'silverbo', 'helatrak-api', 'server'),
     }),
     path.join(os.tmpdir(), 'silverbo', 'kinyua.co.ke')
   )
   assert.equal(
     resolveFrontendDirectory({
       env: { NODE_ENV: 'development' },
-      serverDirectory: path.join(os.tmpdir(), 'hesabuhela-api', 'server'),
+      serverDirectory: path.join(os.tmpdir(), 'helatrak-api', 'server'),
     }),
-    path.join(os.tmpdir(), 'hesabuhela-api', 'dist')
+    path.join(os.tmpdir(), 'helatrak-api', 'dist')
   )
 })
 
 test('SPA routes and static assets are served without swallowing API 404s', async (t) => {
   const frontendDirectory = await mkdtemp(path.join(os.tmpdir(), 'hh-frontend-'))
-  await writeFile(path.join(frontendDirectory, 'index.html'), '<main>HESABU HELA SPA</main>')
+  await writeFile(path.join(frontendDirectory, 'index.html'), '<main>HELATRAK SPA</main>')
   await mkdirAssets(frontendDirectory)
   const server = await startFrontendServer(frontendDirectory, { production: true })
   t.after(async () => {
@@ -57,7 +57,7 @@ test('SPA routes and static assets are served without swallowing API 404s', asyn
   for (const route of ['/business-onboarding', '/sign-in', '/sign-up']) {
     const response = await fetch(`${server.base}${route}`)
     assert.equal(response.status, 200, route)
-    assert.equal(await response.text(), '<main>HESABU HELA SPA</main>', route)
+    assert.equal(await response.text(), '<main>HELATRAK SPA</main>', route)
   }
 
   const asset = await fetch(`${server.base}/assets/app.js`)

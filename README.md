@@ -1,4 +1,4 @@
-# HESABU HELA — Web POS System
+# HELATRAK — Smart Business Management
 
 A fullstack retail management platform for the Kenyan market.
 
@@ -185,7 +185,7 @@ payment row IDs; it never deletes or merges payment history.
 - [x] Browser E2E — `node e2e-checklist.mjs` (signup → POS → branches → transfers → reports → subscription → sign-out → 401 guard → sign-in)
 - [ ] Storage buckets for product images / receipts / logos
 - [ ] Email notifications (SMTP)
-- [ ] Deployment + custom domain hesabuhela.co.ke
+- [ ] Deployment + custom domain helatrak.co.ke
 - [ ] Rate limiting on sensitive endpoints
 
 ### Phase 10 — Stop-ship Hardening ✅
@@ -216,9 +216,10 @@ payment row IDs; it never deletes or merges payment history.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3001` | API port |
-| `DB_PATH` | `data/hesabuhela.db` | SQLite file (tests use temp paths) |
+| `DB_PATH` | `data/helatrak.db` | SQLite file (tests use temp paths); startup safely migrates the previous local database file |
 | `DB_PROVIDER` | `sqlite` | `sqlite` for local development/recovery; production must use MariaDB |
 | `CORS_ORIGINS` | local Vite origins in development | Comma-separated exact browser origins; production requires HTTPS origins |
+| `FRONTEND_DIST_DIR` | local dist in development | Set the absolute HELATRAK build path explicitly on cPanel |
 | `SEED_DEMO` | on in dev | `0` never seeds; production requires `SEED_DEMO=1` explicitly |
 | `MPESA_SIM_DELAY_MS` | `2500` | Development-only simulator delay; it does not send or settle a real M-Pesa payment |
 | `DARAJA_ENV` | unset | Supported values are `sandbox` and `production`; `production` is intentionally rejected. Leave unset when credentials are absent |
@@ -376,5 +377,5 @@ evaluation and cPanel staging workflow, see [Groq and cPanel setup](./Groq-cPane
 Prompt examples are not trained model
 weights. The source-only assistant API harness and SQLite fixture suite pass locally; a real MariaDB deployment, actual provider accuracy and browser device support still require verification. Run the full MariaDB integration and browser suites before deployment.
 
-### HESABU HELA product roadmap
-The selected public domain is **helapos.co.ke** (registration and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.
+### HELATRAK product roadmap
+The intended public domain is **helatrak.co.ke** (payment confirmed; registrar activation and deployment pending verification). See [Product roadmap and release gates](Product-Roadmap.md) for the current draft, offline cash recovery limits and outstanding integration work.

@@ -7,7 +7,7 @@ function signingKey(secret) {
     throw new TypeError('Google registration state requires the configured OTP secret.')
   }
   return crypto.createHmac('sha256', secret)
-    .update('hesabuhela-google-registration-state-v1')
+    .update('helatrak-google-registration-state-v1')
     .digest()
 }
 

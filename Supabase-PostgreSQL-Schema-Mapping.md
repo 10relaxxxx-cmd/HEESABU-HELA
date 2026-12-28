@@ -1,4 +1,4 @@
-# HESABU HELA SQLite-to-PostgreSQL schema map
+# HELATRAK SQLite-to-PostgreSQL schema map
 
 > **Historical Supabase-candidate mapping — superseded and not executable.**
 > This file describes an earlier, unapproved UUID/Supabase design. Use

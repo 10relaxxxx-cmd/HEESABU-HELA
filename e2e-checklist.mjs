@@ -26,7 +26,7 @@ page.on('pageerror', (e) => consoleErrors.push('PAGEERROR: ' + e.message))
 try {
   // ── Landing ──
   await page.goto(BASE + '/', { waitUntil: 'networkidle' })
-  ok('Landing loads', await page.locator('text=HESABU HELA').first().isVisible())
+  ok('Landing loads', await page.locator('text=HELATRAK').first().isVisible())
   ok('Landing CTA → signup', await page.locator('button:has-text("Start your 7-day free trial")').first().isVisible())
 
   // ── Sign-up / business registration ──

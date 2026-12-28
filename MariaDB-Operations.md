@@ -32,14 +32,13 @@ SQLite-development-only; fresh MariaDB registration uses plans from migration
 
 ## Intended hosting layout
 
-- Frontend: `https://kinyua.co.ke`, built with `npm run build` into `dist/`.
-- Express API: `https://api.kinyua.co.ke`, started with `npm run server`.
+- Public application: `https://helatrak.co.ke`, pending registrar activation and hosting setup.
+- Express serves the built frontend and the same-origin `/api` routes. Build with `npm run build` into `dist/` and start with `npm run server`.
 - Local development/recovery: persistent SQLite database and SQLite-managed
   WAL/SHM state.
 - Intended production provider: HostPinnacle MariaDB
   `silverbo_hesabuhela`, selected by `DB_PROVIDER=mariadb`.
-- The frontend API base is compiled from `VITE_API_URL`; set it to the API
-  origin plus `/api` when building the frontend for the target domain.
+- The frontend uses relative `/api` requests. Point the application URL at Express; no build-time API URL is required.
 
 ## Runtime and hosting requirements
 
@@ -51,9 +50,7 @@ SQLite-development-only; fresh MariaDB registration uses plans from migration
   port, database, exact application user, and password in protected hosting
   settings; also configure the SMTP mailbox and a random `EMAIL_OTP_SECRET`.
   Do not deploy the example file as a secret source.
-- Build the frontend with `VITE_API_URL=https://api.kinyua.co.ke/api`; keep
-  this build-time URL separate from all server-only secrets. Let cPanel provide
-  `PORT`.
+- Build the frontend with `npm run build`. Set `FRONTEND_DIST_DIR` to the absolute path of the HELATRAK build directory in the private application root. This explicitly overrides the legacy production default pointing at the existing Kinyua site. Let cPanel provide `PORT`.
 - The `better-sqlite3` dependency is native. The Node version, operating
   system, architecture, and available prebuilt binary/build toolchain must be
   compatible. Do not remove it for a future MariaDB cutover; SQLite remains the
@@ -187,7 +184,7 @@ This table documents names and purposes, not values.
 |---|---|
 | `NODE_ENV` | Select development or production server behavior. |
 | `PORT` | Port provided by the persistent Node host. |
-| `VITE_API_URL` | Build-time frontend URL for the Express API. |
+| `FRONTEND_DIST_DIR` | Absolute path to the HELATRAK build directory for Express static serving. |
 | `CORS_ORIGINS` | Exact comma-separated browser origins allowed by Express; production origins must use HTTPS. |
 | `DB_PROVIDER` | Select `sqlite` for local development/recovery or `mariadb` for production. |
 | `DB_PATH` | Local development/recovery SQLite path; production startup rejects SQLite before opening it. |
@@ -195,7 +192,7 @@ This table documents names and purposes, not values.
 | `SEED_DEMO` | Controls development demo data; do not enable demo seeding for production data. |
 | `MYSQL_HOST` | MariaDB server host for runtime and migration CLI; use hosting provider settings, not local Windows `localhost` unless running on-host. |
 | `MYSQL_PORT` | MariaDB TCP port; HostPinnacle target uses `3306`. |
-| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_hesabuhela`. |
+| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_hesabuhela` while the HostPinnacle compatibility identifier remains in use. |
 | `MYSQL_USER` | MariaDB application account; use the dedicated target user. |
 | `MYSQL_PASSWORD` | Secret for the MariaDB account; provide only through protected hosting environment settings. |
 | `MYSQL_SSL` | MariaDB TLS selection; defaults to false. Verify host TLS and CA requirements before setting it true. |
@@ -267,13 +264,9 @@ policy and test it on a disposable MariaDB engine before production use.
 
 ## DNS, HTTPS, and CORS
 
-1. Point the frontend domain to the selected static frontend host and the API
-   subdomain to the persistent Node host only after approval.
-2. Terminate HTTPS for both origins and verify certificate renewal.
-3. Configure `CORS_ORIGINS` to the exact frontend origin(s), without paths or
-   trailing slashes. The current production frontend origin is
-   `https://kinyua.co.ke`; add another origin only if it is intentionally
-   served.
+1. Once the domain is active, map `helatrak.co.ke` to the persistent Node application through the hosting panel after approval.
+2. Terminate HTTPS for the domain and verify certificate renewal.
+3. Set `CORS_ORIGINS=https://helatrak.co.ke` for the approved production application. For staging, use its exact HTTPS origin instead. If enabling Google sign-in, configure and register `https://helatrak.co.ke/api/auth/google/callback`.
 4. Configure the reverse proxy to preserve the API prefix and redact callback
    query parameters containing `secret`.
 5. Keep authentication enforcement in Express. CORS is a browser policy, not

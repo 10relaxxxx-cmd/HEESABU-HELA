@@ -1,4 +1,4 @@
-# HESABU HELA — MariaDB Migration Plan (Historical Phases)
+# HELATRAK — MariaDB Migration Plan (Historical Phases)
 
 ## Status and scope
 
@@ -185,7 +185,7 @@ registration and business operations still await real-engine verification.
 
 ## Current database and authentication architecture
 
-- `server/db.js` opens `data/hesabuhela.db` (or the explicit test-only
+- `server/db.js` opens `data/helatrak.db` (or the explicit test-only
   `DB_PATH`), enables SQLite WAL and foreign keys, creates the schema, and
   applies startup migrations.
 - `server/index.js` retains SQLite-specific route handlers for the SQLite

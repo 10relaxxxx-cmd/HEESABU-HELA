@@ -1,4 +1,4 @@
-# HESABU HELA — Neon PostgreSQL Migration Plan
+# HELATRAK — Neon PostgreSQL Migration Plan
 
 ## Status and scope
 
@@ -15,7 +15,7 @@ Supabase roles, Edge Functions, or Supabase-specific RLS assumptions.
 
 ## Approved product and subscription behavior
 
-- HESABU HELA is the only brand.
+- HELATRAK is the only brand.
 - Mwananchi Starter: KSh 280/month.
 - Mwananchi Standard: KSh 480/month.
 - Mwananchi Business: KSh 720/month.
@@ -69,7 +69,7 @@ IDs only as part of a separately reviewed data migration.
   uses a PostgreSQL sequence, which is atomic and may leave harmless gaps.
 - Payment idempotency keys are unique within a business. Provider checkout IDs
   and M-Pesa receipt numbers are unique.
-- Plan seeding is insert-only and uses the approved HESABU HELA names, prices,
+- Plan seeding is insert-only and uses the approved HELATRAK names, prices,
   limits, and existing feature labels.
 - Purchases, sales, payments, stock movements, and transfers retain integer
   identifiers for compatibility. Monetary values use `NUMERIC(14,2)` or

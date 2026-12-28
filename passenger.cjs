@@ -8,7 +8,7 @@ import('./server/index.js')
     return startServer()
   })
   .catch(() => {
-    process.stderr.write('HESABU HELA Passenger startup failed. Check the hosting configuration.\n', () => {
+    process.stderr.write('HELATRAK Passenger startup failed. Check the hosting configuration.\n', () => {
       process.exit(1)
     })
   })
