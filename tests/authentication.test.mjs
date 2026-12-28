@@ -35,6 +35,45 @@ test('registration and login use SQLite users with securely hashed passwords', a
   assert.equal(login.data.business.id, account.business.id)
 })
 
+test('registration requires a valid business name before creating an account', async () => {
+  const email = `missing-business-${Date.now()}@test.co.ke`
+  const response = await api(base, 'POST', '/api/auth/register', {
+    body: {
+      ownerName: 'Test Owner',
+      email,
+      password: 'secure-pass-123',
+    },
+  })
+
+  test('registration requires an email address and password before creating an account', async (t) => {
+    const cases = [
+      ['email', { email: '' }, /valid email address/i],
+      ['password', { password: '' }, /password must be at least 6 characters/i],
+    ]
+    for (const [label, overrides, expected] of cases) {
+      await t.test(label, async () => {
+        const email = `missing-${label}-${Date.now()}@test.co.ke`
+        const response = await api(base, 'POST', '/api/auth/register', {
+          body: {
+            businessName: 'Test Business',
+            ownerName: 'Test Owner',
+            email,
+            password: 'secure-pass-123',
+            ...overrides,
+          },
+        })
+        assert.equal(response.status, 400)
+        assert.match(response.data.error, expected)
+        assert.equal(db.prepare('SELECT id FROM users WHERE email = ?').get(email), undefined)
+      })
+    }
+  })
+
+  assert.equal(response.status, 400)
+  assert.match(response.data.error, /business name is required/i)
+  assert.equal(db.prepare('SELECT id FROM users WHERE email = ?').get(email), undefined)
+})
+
 test('session scope ignores frontend-supplied user and business identifiers', async () => {
   const accountA = await register(base, { businessName: 'Session Scope A' })
   const accountB = await register(base, { businessName: 'Session Scope B' })

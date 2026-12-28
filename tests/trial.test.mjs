@@ -1,4 +1,4 @@
-// Trials: exactly 30 days at registration; expiry is enforced server-side.
+// Trials: exactly 7 days for new registrations; expiry is enforced server-side.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { startApp, api, register, registerBody, createProduct, setStock } from './helpers.mjs'
@@ -7,7 +7,7 @@ const { base, server } = await startApp()
 const { db } = await import('../server/db.js')
 after(() => server.close())
 
-test('registration grants exactly a 30-day trial', async () => {
+test('registration grants exactly a 7-day trial from the server-generated start time', async () => {
   const owner = await register(base, {
     businessName: 'Trial Mart',
     trialStartedAt: '2000-01-01T00:00:00.000Z',
@@ -17,12 +17,30 @@ test('registration grants exactly a 30-day trial', async () => {
   assert.ok(owner.trialStartedAt, 'trial start returned')
   assert.equal(
     Date.parse(owner.trialEndsAt) - Date.parse(owner.trialStartedAt),
-    30 * 24 * 60 * 60 * 1000,
-    'server-generated trial timestamps must span exactly 30 days',
+    7 * 24 * 60 * 60 * 1000,
+    'server-generated trial timestamps must span exactly 7 days',
   )
   const bootstrap = (await api(base, 'GET', '/api/bootstrap', { token: owner.token })).data
   assert.equal(bootstrap.subscription.created_at, owner.trialStartedAt)
   assert.equal(bootstrap.restricted, false)
+})
+
+test('existing 30-day trials keep their expiry and remain usable until then', async () => {
+  const owner = await register(base, { businessName: 'Legacy Trial Mart' })
+  const trialStartedAt = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+  const originalExpiry = new Date(Date.parse(trialStartedAt) + 30 * 24 * 60 * 60 * 1000).toISOString()
+
+  db.prepare('UPDATE subscriptions SET created_at = ?, trial_ends_at = ? WHERE business_id = ?')
+    .run(trialStartedAt, originalExpiry, owner.business.id)
+
+  const bootstrap = (await api(base, 'GET', '/api/bootstrap', { token: owner.token })).data
+  assert.equal(bootstrap.restricted, false)
+  assert.equal(bootstrap.subscription.trial_ends_at, originalExpiry)
+  assert.equal(
+    db.prepare('SELECT trial_ends_at FROM subscriptions WHERE business_id = ?')
+      .get(owner.business.id).trial_ends_at,
+    originalExpiry,
+  )
 })
 
 test('duplicate registration cannot reset an existing trial', async () => {

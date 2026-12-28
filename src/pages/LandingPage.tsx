@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ShoppingCart, Boxes, Users, BarChart3,
@@ -71,12 +71,12 @@ const FEATURES = [
   { icon: ShieldCheck, title: 'Business-level access', desc: 'Business data is isolated, with audit history available for key inventory and financial operations.', tint: 'bg-teal-50 text-teal-700' },
   { icon: BarChart3, title: 'Reports that drive decisions', desc: 'Daily sales, best sellers, profit margins, expenses, stock valuation — export to CSV or PDF.', tint: 'bg-rose-50 text-rose-700' },
   { icon: Building2, title: 'Multi-branch ready', desc: 'Manage branch operations and review per-branch or consolidated views, subject to your plan.', tint: 'bg-indigo-50 text-indigo-700' },
-  { icon: CreditCard, title: '30-day free trial, no card', desc: 'Full access to every feature for 30 days. Upgrade only when you are convinced.', tint: 'bg-emerald-50 text-emerald-700' },
+  { icon: CreditCard, title: '7-day free trial, no card', desc: 'Full access to every feature for 7 days. Upgrade only when you are convinced.', tint: 'bg-emerald-50 text-emerald-700' },
 ]
 
 const FAQS = [
   { q: 'Do I need to install anything?', a: 'No. HESABU HELA runs in any modern browser — laptop, tablet or phone. You can also install it to your home screen for a native-like experience.' },
-  { q: 'What happens after my 30-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, your data stays safe and you can continue with limited access until you are ready.' },
+  { q: 'What happens after my 7-day trial?', a: 'You choose a plan that fits your business. If you do not upgrade, your data stays safe and you can continue with limited access until you are ready.' },
   { q: 'How does subscription payment work?', a: 'Payment options depend on server configuration. The development simulator is not a real M-Pesa payment, and live Daraja payments are currently disabled.' },
   { q: 'Can I run more than one branch?', a: 'Branch access depends on your plan. Review the current plan details above or contact us if you need help choosing.' },
   { q: 'Is my data safe?', a: 'Every record is scoped to your business, financial operations run in database transactions, and all stock movements are audited.' },
@@ -92,6 +92,7 @@ export function LandingPage() {
   const [statsUnavailable, setStatsUnavailable] = useState(false)
   const [openFaq, setOpenFaq] = useState<number | null>(0)
   const [mobileMenu, setMobileMenu] = useState(false)
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     api.get<ApiPlan[]>('/plans')
@@ -115,6 +116,22 @@ export function LandingPage() {
       .finally(() => { setStatsLoading(false) })
   }, [])
 
+  useEffect(() => {
+    if (!mobileMenu) return
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMobileMenu(false)
+      mobileMenuTriggerRef.current?.focus()
+    }
+
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [mobileMenu])
+
   const yearly = (p: Plan) => Math.round(p.price * 10)
 
   return (
@@ -123,7 +140,7 @@ export function LandingPage() {
       <div className="hidden bg-forest text-white/85 text-[13px] md:block">
         <div className="max-w-7xl mx-auto px-5 h-9 flex items-center justify-between gap-4">
           <p className="text-brand-300 font-semibold tracking-wide">Sell · Track · Grow — Web POS System</p>
-          <p className="hidden lg:block text-white/70">30-day free trial · No card required</p>
+          <p className="hidden lg:block text-white/70">7-day free trial · No card required</p>
         </div>
       </div>
 
@@ -148,12 +165,12 @@ export function LandingPage() {
           <button onClick={() => navigate('/signup')} className="hidden sm:inline-flex items-center gap-1.5 px-5 py-2 text-sm font-bold bg-brand-600 text-white rounded-full shadow-sm hover:bg-brand-700 transition">
             Start free trial
           </button>
-          <button className="xl:hidden p-2 -mr-2" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu}>
+          <button ref={mobileMenuTriggerRef} className="xl:hidden p-2 -mr-2" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu} aria-controls="landing-mobile-menu">
             {mobileMenu ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
         {mobileMenu && (
-          <nav className="xl:hidden border-t border-border bg-white px-5 py-3 flex flex-col gap-1 animate-fade-up">
+          <nav id="landing-mobile-menu" aria-label="Mobile main navigation" className="xl:hidden border-t border-border bg-white px-5 py-3 flex flex-col gap-1 animate-fade-up">
             {[['#about', 'About'], ['#features', 'Features'], ['#how', 'How it works'], ['#pricing', 'Pricing'], ['#faq', 'FAQ']].map(([href, label]) => (
               <a key={href} href={href} onClick={() => setMobileMenu(false)} className="px-3 py-2.5 rounded-lg text-sm font-medium text-ink-700 hover:bg-ink-100">{label}</a>
             ))}
@@ -178,7 +195,7 @@ export function LandingPage() {
           </p>
           <div className="flex flex-wrap justify-center gap-3 mt-8">
             <button onClick={() => navigate('/signup')} className="inline-flex items-center gap-2 px-7 py-3.5 bg-brand-500 text-white font-bold rounded-full shadow-lift hover:bg-brand-600 transition text-[15px]">
-              Start your 30-day free trial <ArrowRight size={17} />
+              Start your 7-day free trial <ArrowRight size={17} />
             </button>
             <a href="#pricing" className="inline-flex items-center gap-2 px-7 py-3.5 bg-white text-forest font-bold rounded-full hover:shadow-lift transition text-[15px]">
               View pricing
@@ -321,7 +338,7 @@ export function LandingPage() {
         <div className="text-center max-w-2xl mx-auto">
           <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-brand-600">Plans &amp; pricing</p>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-3">Plans for your business operations</h2>
-          <p className="text-ink-500 mt-4">Compare monthly prices, included features, and account limits. New accounts receive a 30-day free trial with no card required. Annual prices reflect two months free. Cancel anytime.</p>
+          <p className="text-ink-500 mt-4">Compare monthly prices, included features, and account limits. New accounts receive a 7-day free trial with no card required. Annual prices reflect two months free. Cancel anytime.</p>
         </div>
         {plansLoading ? (
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-14">
@@ -404,7 +421,7 @@ export function LandingPage() {
           <div className="absolute -bottom-20 -left-10 w-72 h-72 rounded-full bg-brand-400/20 blur-3xl" />
           <div className="relative">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Ready to own every number?</h2>
-            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Bring your retail operations together with HESABU HELA. Start with a 30-day free trial — no card required.</p>
+            <p className="text-white/75 mt-4 max-w-xl mx-auto text-[16px] leading-relaxed">Bring your retail operations together with HESABU HELA. Start with a 7-day free trial — no card required.</p>
             <button onClick={() => navigate('/signup')} className="mt-8 inline-flex items-center gap-2 px-8 py-4 bg-white text-brand-700 font-extrabold rounded-xl shadow-lift hover:shadow-pop transition text-[15px]">
               Open HESABU HELA <ArrowRight size={18} />
             </button>

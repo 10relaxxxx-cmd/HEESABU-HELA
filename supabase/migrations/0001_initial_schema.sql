@@ -1043,7 +1043,7 @@ begin
     values (v_business_id, v_branch_id, v_member_id);
   end loop;
 
-  v_trial_ends := now() + interval '30 days';
+  v_trial_ends := now() + interval '7 days';
 
   insert into public.subscriptions (business_id, plan_id, status, trial_ends_at)
   values (v_business_id, p_plan_id, 'trial', v_trial_ends);
@@ -1054,7 +1054,7 @@ begin
   insert into public.notifications (business_id, user_id, type, title, message)
   values (
     v_business_id, auth.uid(), 'welcome', 'Welcome to HESABU HELA',
-    'Your 30-day free trial has started. Add your products to begin selling.'
+    'Your 7-day free trial has started. Add your products to begin selling.'
   );
 
   return v_business_id;

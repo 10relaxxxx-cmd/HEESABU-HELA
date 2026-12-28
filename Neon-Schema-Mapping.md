@@ -64,7 +64,7 @@ parsed into `JSONB`. Nullable foreign keys remain nullable.
 - `business_operations_allowed` allows a non-expired trial and an active
   subscription whose period has not ended; it rejects `past_due`, expired,
   cancelled, missing, and expired-trial subscriptions.
-- `start_business_trial` creates a 30-day trial without a payment-card field.
+- `start_business_trial` creates a 7-day trial without a payment-card field.
   Trial eligibility policy beyond current new-registration behavior is not
   encoded.
 - `complete_subscription_payment` locks payment and subscription rows, checks

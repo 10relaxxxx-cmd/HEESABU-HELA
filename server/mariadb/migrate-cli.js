@@ -42,6 +42,11 @@ export const PRODUCTION_MARIADB_MIGRATIONS = Object.freeze([
     name: 'google_oauth',
     checksum: '2ae24508b8333853883a89051b922176bcb724ad16445f6eb09864947aa41694',
   }),
+  Object.freeze({
+    version: 8,
+    name: 'ai_assistant_operations',
+    checksum: '910488261480aa750bcf2d2fdb3079b53bde2c61b4c9233857775f8578a442f8',
+  }),
 ])
 
 function safeErrorCode(error) {
@@ -139,7 +144,7 @@ async function main() {
     if (applied.length) {
       console.log(`Applied MariaDB migrations: ${applied.join(', ')}`)
     } else {
-      console.log('MariaDB migrations 001 through 007 are already applied.')
+      console.log('MariaDB migrations 001 through 008 are already applied.')
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown migration failure'

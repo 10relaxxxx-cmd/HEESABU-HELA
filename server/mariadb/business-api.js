@@ -14,6 +14,7 @@ import {
   decimalSum,
   decimalText,
 } from './decimal.js'
+import { createMariaDbAssistantRouter } from './assistant.js'
 
 const CATALOG_ROLES = new Set(['owner', 'admin', 'manager', 'inventory_manager'])
 const SELL_ROLES = new Set(['owner', 'admin', 'manager', 'cashier'])
@@ -195,6 +196,7 @@ export function createMariaDbBusinessRouter({
   database,
   deliverSupportEmail,
   supportEmail,
+  assistantOptions = {},
   now = () => new Date(),
 }) {
   const router = Router()
@@ -209,7 +211,7 @@ export function createMariaDbBusinessRouter({
     if (req.method === 'GET' || req.method === 'HEAD') return next()
     const path = req.path
     let allowed
-    if (/^\/api\/(categories|products|inventory\/(adjust|transfer))/.test(path)) allowed = CATALOG_ROLES
+    if (/^\/api\/(assistant\/|categories|products|inventory\/(adjust|transfer))/.test(path)) allowed = CATALOG_ROLES
     else if (path === '/api/sales/checkout') allowed = SELL_ROLES
     else if (/^\/api\/customers(\/|$)/.test(path)) allowed = SELL_ROLES
     else if (/^\/api\/(suppliers|expense-categories|expenses)(\/|$)/.test(path)) allowed = OPS_ROLES
@@ -222,6 +224,15 @@ export function createMariaDbBusinessRouter({
     }
     return next()
   })
+  router.use(createMariaDbAssistantRouter({
+    ...assistantOptions,
+    database,
+    transaction: tx,
+    businessId,
+    audit,
+    recordMovement,
+    assertBranch,
+  }))
 
   router.get('/api/stats', asyncRoute(async (_req, res) => {
     const [businesses, products, branches, sales30d, todaySales, lowStock, latest] = await Promise.all([

@@ -89,7 +89,7 @@ audit history. They do not define the Neon schema or approved cutover behavior.
   inventory operations. If a legacy business has zero or multiple defaults,
   flag it for explicit review before import.
 - Trial onboarding creates the owner, branch membership, subscription, welcome
-  notice, and one 30-day trial in one transaction. One trial per Auth user is
+  notice, and one 7-day trial in one transaction. One trial per Auth user is
   enforced, and a trial subscription without an end timestamp is rejected.
   Branch/user limits are read from the unchanged plan values.
 

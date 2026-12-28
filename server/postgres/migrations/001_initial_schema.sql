@@ -482,7 +482,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.subscriptions (business_id, plan_id, status, trial_ends_at)
-    VALUES (p_business_id, p_plan_id, 'trial', now() + interval '30 days')
+    VALUES (p_business_id, p_plan_id, 'trial', now() + interval '7 days')
     RETURNING id INTO v_subscription_id;
   RETURN v_subscription_id;
 END

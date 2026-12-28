@@ -44,6 +44,7 @@ export const INITIAL_SCHEMA_TABLES = Object.freeze([
   'support_tickets',
   'support_ticket_events',
   'payment_integrity_migrations',
+  'assistant_operations',
 ])
 
 export function splitSqlStatements(sql) {

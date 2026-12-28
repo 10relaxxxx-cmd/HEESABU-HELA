@@ -24,7 +24,14 @@ test('MariaDB initial schema and migrations match the final application table se
     new URL('../server/mariadb/migrations/007_google_oauth.sql', import.meta.url),
     'utf8'
   )
-  const migrationTables = [...googleMigrationSql.matchAll(/CREATE TABLE(?: IF NOT EXISTS)?\s+([a-z_]+)/gi)]
+  const assistantMigrationSql = await fs.readFile(
+    new URL('../server/mariadb/migrations/008_ai_assistant_operations.sql', import.meta.url),
+    'utf8'
+  )
+  const migrationTables = [
+    ...googleMigrationSql.matchAll(/CREATE TABLE(?: IF NOT EXISTS)?\s+([a-z_]+)/gi),
+    ...assistantMigrationSql.matchAll(/CREATE TABLE(?: IF NOT EXISTS)?\s+([a-z_]+)/gi),
+  ]
     .map((match) => match[1])
   const finalMariaDbTables = [...tables, ...migrationTables]
 
@@ -56,6 +63,7 @@ test('MariaDB initial schema and migrations match the final application table se
     'suppliers', 'support_ticket_events', 'support_ticket_migrations',
     'support_tickets', 'users',
   ])
+  assert.match(assistantMigrationSql, /FOREIGN KEY \(business_id, user_id\)[\s\S]*REFERENCES business_members \(business_id, user_id\)/)
 })
 
 test('all MariaDB tables use InnoDB and utf8mb4 and every foreign key references a declared table', async () => {

@@ -3,6 +3,32 @@ import { getAccessToken } from '@/lib/auth'
 
 const API_BASE_URL = '/api'
 
+type ApiErrorBody = {
+  error?: unknown
+  code?: unknown
+  email?: unknown
+  retryAfterSeconds?: unknown
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string | null
+  readonly email: string | null
+  readonly retryAfterSeconds: number | null
+
+  constructor(message: string, status: number, body: ApiErrorBody) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = typeof body.code === 'string' ? body.code : null
+    this.email = typeof body.email === 'string' ? body.email : null
+    this.retryAfterSeconds = typeof body.retryAfterSeconds === 'number'
+      && Number.isFinite(body.retryAfterSeconds)
+      ? Math.max(0, Math.ceil(body.retryAfterSeconds))
+      : null
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await getAccessToken()
 
@@ -22,15 +48,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}))
 
   if (!res.ok) {
-    const body = data as { error?: string; code?: string }
-    if (res.status === 403 && body.code?.startsWith('SUBSCRIPTION_') &&
+    const body = data && typeof data === 'object' ? data as ApiErrorBody : {}
+    const code = typeof body.code === 'string' ? body.code : undefined
+    if (res.status === 403 && code?.startsWith('SUBSCRIPTION_') &&
         (window.location.pathname === '/app' || window.location.pathname.startsWith('/app/')) &&
         window.location.pathname !== '/app/subscription' &&
         window.location.pathname !== '/app/support') {
       window.location.assign('/app/subscription')
     }
-    throw new Error(
-      body.error ?? `Request failed (${res.status})`
+    throw new ApiError(
+      typeof body.error === 'string' ? body.error : `Request failed (${res.status})`,
+      res.status,
+      { ...body, code },
     )
   }
 

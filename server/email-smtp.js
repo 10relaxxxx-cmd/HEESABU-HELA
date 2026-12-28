@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const SMTP_TIMEOUT_MS = 10000
+export const EMAIL_OTP_VALIDITY_MINUTES = 10
 
 function requiredValue(env, key) {
   const value = env[key]
@@ -55,13 +56,15 @@ function safeErrorCode(error) {
 export function createOtpEmail(code) {
   if (!/^\d{6}$/.test(code)) throw new TypeError('Email verification code must contain six digits.')
   const subject = 'Your HESABU HELA verification code'
+  const expiry = `${EMAIL_OTP_VALIDITY_MINUTES} minutes`
   const text = [
     'HESABU HELA',
     '',
-    'Use this code to verify your email address:',
+    'Use this code to verify your HESABU HELA email address:',
     code,
     '',
-    'This code expires in 10 minutes. If you did not request it, you can ignore this email.',
+    `This code expires in ${expiry}. Never share this code with anyone, including HESABU HELA support.`,
+    'If you did not request it, you can ignore this email.',
   ].join('\n')
   const html = `<!doctype html>
 <html lang="en">
@@ -74,7 +77,8 @@ export function createOtpEmail(code) {
             <h1 style="margin:0 0 12px;font-size:22px">Verify your email</h1>
             <p style="margin:0 0 24px;color:#475569;line-height:1.6">Enter this one-time code to finish setting up your account.</p>
             <div style="padding:18px;text-align:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;color:#065f46;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div>
-            <p style="margin:24px 0 0;color:#475569;line-height:1.6">This code expires in <strong>10 minutes</strong>. If you did not request it, you can safely ignore this email.</p>
+            <p style="margin:24px 0 0;color:#475569;line-height:1.6">This code expires in <strong>${expiry}</strong>. Never share this code with anyone, including HESABU HELA support.</p>
+            <p style="margin:12px 0 0;color:#475569;line-height:1.6">If you did not request it, you can safely ignore this email.</p>
           </td></tr>
           <tr><td style="padding:16px 32px;background:#f8fafc;color:#64748b;font-size:12px">HESABU HELA · Secure business management</td></tr>
         </table>
@@ -118,7 +122,7 @@ export function createSmtpMailer({
       if (typeof to !== 'string' || !EMAIL_PATTERN.test(to)) return 'not_configured'
       try {
         await transporter.sendMail({
-          from: config.from,
+          from: { name: 'HESABU HELA', address: config.from },
           to,
           ...(replyTo ? { replyTo } : {}),
           subject,

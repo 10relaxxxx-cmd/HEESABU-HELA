@@ -20,7 +20,7 @@ Supabase roles, Edge Functions, or Supabase-specific RLS assumptions.
 - Mwananchi Standard: KSh 480/month.
 - Mwananchi Business: KSh 720/month.
 - Mwananchi Premium: KSh 1,000/month.
-- Eligible new accounts receive a 30-day trial without a payment card. Trial
+- Eligible new accounts receive a 7-day trial without a payment card. Trial
   subscription creation is represented by `start_business_trial`.
 - A trial is operational only while its end time is in the future. Active
   subscriptions are operational while their period is valid. `past_due`,

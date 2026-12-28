@@ -6,17 +6,26 @@ import { AUTH_PROVIDER } from './auth-provider.js'
 import express from 'express'
 import cors from 'cors'
 import { getCorsOrigins, isCorsOriginAllowed } from './cors-config.js'
-import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
 import { assertActiveDatabaseProvider, resolveDatabaseProvider } from './db-provider.js'
-import { createOtpEmail, createSmtpMailer, getSmtpConfig } from './email-smtp.js'
+import { createSmtpMailer, getSmtpConfig } from './email-smtp.js'
+import { EMAIL_OTP_RESEND_SECONDS, sendRegistrationOtp, sendResentOtp } from './registration-otp.js'
 import { createGoogleOAuthService, getGoogleOAuthConfig } from './google-oauth.js'
+import { googleCallbackRedirect } from './google-redirect.js'
+import { createGoogleOnboardingGuard } from './google-onboarding-guard.js'
+import {
+  createGoogleRegistrationState,
+  GOOGLE_REGISTRATION_STATE_TTL_MS,
+  readGoogleRegistrationState,
+} from './google-registration-state.js'
 import { createMariaDbDatabase } from './mariadb/database.js'
 import { createMariaDbAuth, GOOGLE_ONBOARDING_BUSINESS_NAME } from './mariadb/auth.js'
 import { createMariaDbBusinessRouter } from './mariadb/business-api.js'
+import { mountFrontendServing, resolveFrontendDirectory } from './frontend-serving.js'
+import { LEGACY_TRIAL_DURATION_MS, TRIAL_DURATION_MS } from './subscription-policy.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -95,19 +104,23 @@ const PUBLIC_PATHS = new Set([
   '/api/health', '/api/auth/register', '/api/auth/login', '/api/auth/verify-email',
   '/api/auth/resend-email-otp', '/api/plans', '/api/stats',
   '/api/auth/google/start', '/api/auth/google/callback', '/api/auth/google/session',
+  '/api/auth/google/registration', '/api/auth/google/verify-email',
+  '/api/auth/google/resend-email-otp', '/api/auth/google/onboarding',
   '/api/subscription/mpesa/callback',
 ])
 function isApiRequest(req) {
   return /^\/api(?:\/|$)/i.test(req.path)
 }
 
-const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
 const GOOGLE_STATE_COOKIE = process.env.NODE_ENV === 'production'
   ? '__Host-hh_google_state'
   : 'hh_google_state'
 const SESSION_COOKIE = process.env.NODE_ENV === 'production'
   ? '__Host-hh_session'
   : 'hh_session'
+const GOOGLE_REGISTRATION_COOKIE = process.env.NODE_ENV === 'production'
+  ? '__Host-hh_google_registration'
+  : 'hh_google_registration'
 
 function googleCookieOptions(maxAge) {
   return {
@@ -243,6 +256,10 @@ app.use(async (req, res, next) => {
   return res.status(401).json({ error: 'Authentication required.' })
 })
 
+if (DB_PROVIDER === 'mariadb') {
+  app.use(createGoogleOnboardingGuard(mariaDbAuth))
+}
+
 // Membership-scoped authorization: only active members with an allowed role
 // may execute the route.
 // Role groups for membership-scoped authorization.
@@ -284,8 +301,10 @@ function calculateSubscriptionState(sub, now = Date.now()) {
   const periodEnd = parseSubscriptionTimestamp(sub.current_period_end)
 
   if (status === 'trial') {
+    const trialDuration = trialStart === null || trialEnd === null ? null : trialEnd - trialStart
     if (trialStart === null || trialEnd === null || trialStart > now ||
-        Math.abs((trialEnd - trialStart) - TRIAL_DURATION_MS) > 2000) {
+        ![TRIAL_DURATION_MS, LEGACY_TRIAL_DURATION_MS]
+          .some((duration) => trialDuration !== null && Math.abs(trialDuration - duration) <= 2000)) {
       reason = 'TRIAL_INVALID'
     } else if (trialEnd <= now) {
       status = 'expired'
@@ -340,7 +359,7 @@ async function mariaDbSubscriptionState(sub, now = Date.now()) {
 function subscriptionBlockDetails(reason) {
   const details = {
     NO_SUBSCRIPTION: ['SUBSCRIPTION_REQUIRED', 'This business needs a subscription before using business features.'],
-    TRIAL_EXPIRED: ['SUBSCRIPTION_EXPIRED', 'Your 30-day trial has expired. Choose a plan to restore access.'],
+    TRIAL_EXPIRED: ['SUBSCRIPTION_EXPIRED', 'Your 7-day trial has expired. Choose a plan to restore access.'],
     TRIAL_INVALID: ['SUBSCRIPTION_INVALID', 'Your trial dates could not be verified. Contact support or manage your subscription.'],
     SUBSCRIPTION_EXPIRED: ['SUBSCRIPTION_EXPIRED', 'Your subscription period has expired. Renew to restore access.'],
     SUBSCRIPTION_INVALID: ['SUBSCRIPTION_INVALID', 'Your subscription dates could not be verified. Contact support or manage your subscription.'],
@@ -417,10 +436,12 @@ if (DB_PROVIDER === 'mariadb') {
         '/api/auth/register', '/api/auth/login', '/api/auth/logout',
         '/api/auth/verify-email', '/api/auth/resend-email-otp',
         '/api/auth/google/start', '/api/auth/google/link/start', '/api/auth/google/onboarding',
+        '/api/auth/google/verify-email', '/api/auth/google/resend-email-otp',
       ].includes(requestPath))
       || (req.method === 'GET' && [
         '/api/bootstrap', '/api/plans', '/api/subscription',
         '/api/auth/google/callback', '/api/auth/google/session',
+        '/api/auth/google/registration',
       ].includes(requestPath))
     ) return next()
     return res.status(503).json({
@@ -579,7 +600,10 @@ app.post('/api/auth/register', async (req, res, next) => {
         emailOtpHash: emailOtpHash(email, code),
       })
       if (result.kind === 'duplicate_email') {
-        return res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' })
+        return res.status(409).json({
+          code: 'EMAIL_ALREADY_REGISTERED',
+          error: 'An account with this email already exists. Sign in instead.',
+        })
       }
       if (result.kind === 'missing_plan') {
         return res.status(500).json({ error: 'No subscription plans are configured yet.' })
@@ -587,14 +611,12 @@ app.post('/api/auth/register', async (req, res, next) => {
       if (result.kind !== 'pending_verification') {
         return res.status(500).json({ error: 'Registration could not be completed.' })
       }
-      const delivery = await emailDelivery.send({
-        to: email,
-        ...createOtpEmail(code),
+      const response = await sendRegistrationOtp({
+        email,
+        code,
+        emailDelivery,
       })
-      if (delivery !== 'sent') {
-        return res.status(503).json({ error: 'Your account is pending email verification. Request a new code shortly.' })
-      }
-      return res.status(201).json({ requiresEmailVerification: true, email })
+      return res.status(response.status).json(response.body)
     } catch (error) {
       return next(error)
     }
@@ -624,7 +646,7 @@ app.post('/api/auth/register', async (req, res, next) => {
     db.prepare("INSERT INTO subscriptions (business_id, plan_id, status, trial_ends_at, created_at) VALUES (?, ?, 'trial', ?, ?)")
       .run(newBid, trialPlan.id, trialEndsAt, trialStartedAt)
     db.prepare('INSERT INTO notifications (business_id, type, title, message) VALUES (?, ?, ?, ?)')
-      .run(newBid, 'welcome', 'Welcome to HESABU HELA', 'Your 30-day free trial has started. Add your products to begin selling.')
+      .run(newBid, 'welcome', 'Welcome to HESABU HELA', 'Your 7-day free trial has started. Add your products to begin selling.')
     token = createSession(u.lastInsertRowid, newBid)
     audit(newBid, 'auth.register', 'businesses', newBid, { email })
     return normBusiness(db.prepare('SELECT * FROM businesses WHERE id = ?').get(newBid))
@@ -670,12 +692,20 @@ app.post('/api/auth/resend-email-otp', async (req, res, next) => {
   try {
     const code = createEmailOtp()
     const result = await mariaDbAuth.resendEmailOtp({ email, codeHash: emailOtpHash(email, code) })
-    if (result.shouldSend) {
-      const delivery = await emailDelivery.send({
-        to: email,
-        ...createOtpEmail(code),
+    if (result.kind === 'rate_limited') {
+      return res.status(429).json({
+        code: 'EMAIL_OTP_RATE_LIMITED',
+        error: 'Please wait before requesting another verification code.',
+        retryAfterSeconds: result.retryAfterSeconds ?? EMAIL_OTP_RESEND_SECONDS,
       })
-      if (delivery !== 'sent') return res.status(503).json({ error: 'Email delivery is temporarily unavailable. Try again shortly.' })
+    }
+    if (result.shouldSend) {
+      const response = await sendResentOtp({
+        email,
+        code,
+        emailDelivery,
+      })
+      if (response.status !== 200) return res.status(response.status).json(response.body)
     }
     return res.json({ message: 'If this account needs verification, a code has been sent.' })
   } catch (error) {
@@ -750,13 +780,6 @@ app.post('/api/auth/logout', async (req, res, next) => {
   res.json({ ok: true })
 })
 
-function googleFrontendRedirect(origin, path, status) {
-  const safeOrigin = corsOrigins.has(origin) ? origin : corsOrigins.values().next().value
-  if (!safeOrigin) return '/'
-  const query = new URLSearchParams({ google: status })
-  return `${safeOrigin}${path}?${query.toString()}`
-}
-
 function approvedGoogleFrontendOrigin(req) {
   const origin = req.get('Origin')
   return typeof origin === 'string' && corsOrigins.has(origin) ? origin : null
@@ -772,26 +795,12 @@ app.post('/api/auth/google/start', async (req, res, next) => {
   if (!frontendOrigin) return res.status(403).json({ error: 'Google sign-in could not be started.' })
 
   const intent = req.body?.intent
-  let registration = null
-  if (intent === 'register') {
-    const businessName = String(req.body?.businessName ?? '').trim()
-    const ownerName = String(req.body?.ownerName ?? '').trim()
-    const phone = String(req.body?.phone ?? '').trim()
-    const businessType = String(req.body?.businessType ?? '').trim()
-    const location = String(req.body?.location ?? '').trim()
-    if ((businessName && (businessName.length < 2 || businessName.length > 191))
-      || (ownerName && (ownerName.length < 2 || ownerName.length > 191))
-      || (phone && !/^(\+?254|0)[17]\d{8}$/.test(phone.replace(/[\s-]/g, '')))
-      || businessType.length > 191 || location.length > 191) {
-      return res.status(400).json({ error: 'Enter valid optional business details before continuing.' })
-    }
-    registration = { businessName, ownerName, phone, businessType, location }
-  } else if (intent !== 'login') {
+  if (intent !== 'register' && intent !== 'login') {
     return res.status(400).json({ error: 'Choose a valid Google sign-in option.' })
   }
 
   try {
-    const flow = await googleOAuthService.start({ intent, registration, frontendOrigin })
+    const flow = await googleOAuthService.start({ intent, frontendOrigin })
     res.cookie(GOOGLE_STATE_COOKIE, flow.state, googleCookieOptions(10 * 60 * 1000))
     return res.json({ authorizationUrl: flow.authorizationUrl })
   } catch (error) {
@@ -824,7 +833,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
   const cookieState = readCookie(req, GOOGLE_STATE_COOKIE)
   clearCookie(res, GOOGLE_STATE_COOKIE)
   if (DB_PROVIDER !== 'mariadb' || !googleOAuthService) {
-    return res.redirect(googleFrontendRedirect(null, '/signin', 'failed'))
+    return res.redirect(googleCallbackRedirect({ kind: 'failed' }, corsOrigins))
   }
 
   try {
@@ -834,57 +843,200 @@ app.get('/api/auth/google/callback', async (req, res) => {
       code: typeof req.query.code === 'string' ? req.query.code : '',
       providerError: typeof req.query.error === 'string' ? req.query.error : '',
     })
-    const origin = result.frontendOrigin
+    if (result.kind === 'pending_registration') {
+      clearCookie(res, SESSION_COOKIE)
+      res.cookie(
+        GOOGLE_REGISTRATION_COOKIE,
+        createGoogleRegistrationState({
+          userId: result.userId,
+          secret: process.env.EMAIL_OTP_SECRET,
+        }),
+        googleCookieOptions(GOOGLE_REGISTRATION_STATE_TTL_MS)
+      )
+      return res.redirect(googleCallbackRedirect(result, corsOrigins))
+    }
     if (result.kind === 'authenticated') {
+      clearCookie(res, GOOGLE_REGISTRATION_COOKIE)
       res.cookie(SESSION_COOKIE, result.token, googleCookieOptions(30 * 24 * 60 * 60 * 1000))
-      const path = result.onboardingRequired ? '/business-onboarding' : (result.intent === 'register' ? '/signup' : '/signin')
-      return res.redirect(googleFrontendRedirect(origin, path, 'success'))
+      return res.redirect(googleCallbackRedirect(result, corsOrigins))
     }
     if (result.kind === 'linked' || result.kind === 'already_linked') {
-      return res.redirect(googleFrontendRedirect(origin, '/app/settings', 'linked'))
+      clearCookie(res, GOOGLE_REGISTRATION_COOKIE)
+      return res.redirect(googleCallbackRedirect(result, corsOrigins))
     }
-    const status = result.kind === 'cancelled' ? 'cancelled' : 'failed'
-    const path = result.intent === 'link' ? '/app/settings' : result.intent === 'register' ? '/signup' : '/signin'
-    return res.redirect(googleFrontendRedirect(origin, path, status))
+    return res.redirect(googleCallbackRedirect(result, corsOrigins))
   } catch {
     console.error('Google OAuth callback failed.')
-    return res.redirect(googleFrontendRedirect(null, '/signin', 'failed'))
+    return res.redirect(googleCallbackRedirect({ kind: 'failed' }, corsOrigins))
+  }
+})
+
+function pendingGoogleRegistration(req) {
+  const state = readGoogleRegistrationState(
+    readCookie(req, GOOGLE_REGISTRATION_COOKIE),
+    { secret: process.env.EMAIL_OTP_SECRET }
+  )
+  return state
+}
+
+async function getPendingGoogleRegistration(req) {
+  const state = pendingGoogleRegistration(req)
+  if (!state) return null
+  const registration = await mariaDbAuth.getPendingGoogleRegistration(state.userId)
+  return registration.kind === 'pending' ? registration : null
+}
+
+app.get('/api/auth/google/registration', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
+  try {
+    const registration = await getPendingGoogleRegistration(req)
+    if (!registration) {
+      clearCookie(res, GOOGLE_REGISTRATION_COOKIE)
+      return res.status(401).json({ error: 'Your Google registration has expired. Start again with Google.' })
+    }
+    return res.json(registration)
+  } catch (error) {
+    return next(error)
   }
 })
 
 app.post('/api/auth/google/onboarding', async (req, res, next) => {
   if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
-  if (!req.session) return res.status(401).json({ error: 'Authentication required.' })
-
-  const body = req.body ?? {}
-  const businessName = String(body.businessName ?? '').trim()
-  const ownerName = String(body.ownerName ?? '').trim()
-  const phone = String(body.phone ?? '').trim()
-  const normalizedPhone = phone.replace(/[\s-]/g, '')
-  const businessType = String(body.businessType ?? '').trim()
-  const location = String(body.location ?? '').trim()
-  if (businessName.length < 2 || businessName.length > 191
-    || ownerName.length < 2 || ownerName.length > 191
-    || !/^(\+?254|0)[17]\d{8}$/.test(normalizedPhone)
-    || !businessType || businessType.length > 191
-    || location.length > 191) {
-    return res.status(400).json({ error: 'Enter valid business name, owner name, phone, and business type.' })
-  }
-
   try {
+    const registration = await getPendingGoogleRegistration(req)
+    if (!registration) {
+      return res.status(401).json({ error: 'Your Google registration has expired. Start again with Google.' })
+    }
+    if (registration.step === 'verification') {
+      return res.json({
+        requiresEmailVerification: true,
+        email: registration.email,
+        step: 'verification',
+      })
+    }
+    const businessName = String(req.body?.businessName ?? '').trim()
+    const phone = String(req.body?.phone ?? '').replace(/[\s-]/g, '')
+    if (businessName.length < 2 || businessName.length > 191
+      || businessName === GOOGLE_ONBOARDING_BUSINESS_NAME) {
+      return res.status(400).json({ error: 'Enter a valid business name.' })
+    }
+    if (!/^(\+?254|0)[17]\d{8}$/.test(phone)) {
+      return res.status(400).json({ error: 'Enter a valid Kenyan phone number (e.g. 0712 345 678).' })
+    }
+
+    const code = createEmailOtp()
     const result = await mariaDbAuth.completeGoogleOnboarding({
-      userId: req.session.user_id,
-      businessId: req.session.business_id,
+      userId: pendingGoogleRegistration(req).userId,
       businessName,
-      ownerName,
-      phone: normalizedPhone,
-      businessType,
-      location,
+      phone,
+      emailOtpHash: emailOtpHash(registration.email, code),
     })
-    if (result.kind !== 'completed' || !result.business) {
+    if (result.kind === 'invalid_business_name') {
+      return res.status(400).json({ error: 'Enter a valid business name.' })
+    }
+    if (result.kind === 'invalid_phone') {
+      return res.status(400).json({ error: 'Enter a valid Kenyan phone number (e.g. 0712 345 678).' })
+    }
+    if (result.kind === 'missing_plan') {
+      return res.status(503).json({ error: 'Business registration is temporarily unavailable. Please try again.' })
+    }
+    if (result.kind === 'rate_limited') {
+      return res.status(429).json({
+        code: 'EMAIL_OTP_RATE_LIMITED',
+        error: 'Please wait before requesting another verification code.',
+        retryAfterSeconds: result.retryAfterSeconds ?? EMAIL_OTP_RESEND_SECONDS,
+      })
+    }
+    if (result.kind === 'already_onboarded') {
+      return res.json({
+        requiresEmailVerification: true,
+        email: result.email,
+        step: 'verification',
+      })
+    }
+    if (result.kind !== 'pending_verification') {
       return res.status(403).json({ error: 'Google business onboarding could not be completed.' })
     }
-    return res.json({ business: normBusiness(result.business) })
+    const delivery = await sendRegistrationOtp({
+      email: result.email,
+      code,
+      emailDelivery,
+    })
+    return res.status(delivery.status).json({
+      ...delivery.body,
+      step: 'verification',
+    })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/auth/google/verify-email', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
+  const code = String(req.body?.code ?? '').trim()
+  if (!/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Enter your six-digit verification code.' })
+  }
+  try {
+    const registration = await getPendingGoogleRegistration(req)
+    if (!registration) {
+      return res.status(401).json({ error: 'Your Google registration has expired. Start again with Google.' })
+    }
+    if (registration.step !== 'verification') {
+      return res.status(409).json({ code: 'GOOGLE_ONBOARDING_REQUIRED', error: 'Complete your business details first.' })
+    }
+    const result = await mariaDbAuth.verifyEmail({
+      email: registration.email,
+      codeHash: emailOtpHash(registration.email, code),
+    })
+    if (result.kind === 'invalid_code' || result.kind === 'expired_code') {
+      return res.status(400).json({ error: 'The verification code is incorrect or expired.' })
+    }
+    if (result.kind === 'too_many_attempts') {
+      return res.status(429).json({ error: 'Too many verification attempts. Request a new code.' })
+    }
+    if (result.kind !== 'authenticated') {
+      return res.status(403).json({ error: 'Complete business onboarding before verifying your email.' })
+    }
+    clearCookie(res, GOOGLE_REGISTRATION_COOKIE)
+    res.cookie(SESSION_COOKIE, result.token, googleCookieOptions(30 * 24 * 60 * 60 * 1000))
+    return res.json({ token: result.token, business: normBusiness(result.business) })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+app.post('/api/auth/google/resend-email-otp', async (req, res, next) => {
+  if (DB_PROVIDER !== 'mariadb') return unavailableGoogleAuth(res)
+  try {
+    const registration = await getPendingGoogleRegistration(req)
+    if (!registration) {
+      return res.status(401).json({ error: 'Your Google registration has expired. Start again with Google.' })
+    }
+    if (registration.step !== 'verification') {
+      return res.status(409).json({ code: 'GOOGLE_ONBOARDING_REQUIRED', error: 'Complete your business details first.' })
+    }
+    const code = createEmailOtp()
+    const result = await mariaDbAuth.resendEmailOtp({
+      email: registration.email,
+      codeHash: emailOtpHash(registration.email, code),
+    })
+    if (result.kind === 'rate_limited') {
+      return res.status(429).json({
+        code: 'EMAIL_OTP_RATE_LIMITED',
+        error: 'Please wait before requesting another verification code.',
+        retryAfterSeconds: result.retryAfterSeconds ?? EMAIL_OTP_RESEND_SECONDS,
+      })
+    }
+    if (result.shouldSend) {
+      const delivery = await sendResentOtp({
+        email: registration.email,
+        code,
+        emailDelivery,
+      })
+      if (delivery.status !== 200) return res.status(delivery.status).json(delivery.body)
+    }
+    return res.json({ message: 'A new verification code has been sent.' })
   } catch (error) {
     return next(error)
   }
@@ -900,6 +1052,13 @@ app.get('/api/auth/google/session', async (req, res, next) => {
       clearCookie(res, SESSION_COOKIE)
       return res.status(401).json({ error: 'Google sign-in could not be completed.' })
     }
+    if (await mariaDbAuth.requiresGoogleOnboarding(session)) {
+      clearCookie(res, SESSION_COOKIE)
+      return res.status(403).json({
+        code: 'GOOGLE_REGISTRATION_INCOMPLETE',
+        error: 'Complete business onboarding and email verification before accessing the application.',
+      })
+    }
     const context = await mariaDbAuth.getBootstrap(session)
     if (!context) {
       clearCookie(res, SESSION_COOKIE)
@@ -907,7 +1066,7 @@ app.get('/api/auth/google/session', async (req, res, next) => {
     }
     return res.json({
       business: normBusiness(context.business),
-      onboardingRequired: context.business.name === GOOGLE_ONBOARDING_BUSINESS_NAME,
+      onboardingRequired: false,
     })
   } catch (error) {
     return next(error)
@@ -941,6 +1100,7 @@ app.get('/api/bootstrap', async (req, res, next) => {
       const profile = owner
         ? { id: owner.user_id, full_name: owner.full_name ?? 'Owner', email: owner.email, phone: owner.phone ?? null, avatar_url: null }
         : null
+      const onboardingRequired = await mariaDbAuth.requiresGoogleOnboarding(req.session)
       return res.json({
         business,
         branches,
@@ -950,7 +1110,7 @@ app.get('/api/bootstrap', async (req, res, next) => {
         profile,
         restricted,
         restrictionReason,
-        onboardingRequired: context.business.name === GOOGLE_ONBOARDING_BUSINESS_NAME,
+        onboardingRequired,
       })
     } catch (error) {
       return next(error)
@@ -3240,12 +3400,12 @@ app.get('/api/reports', (req, res) => {
 })
 
 // ---------- serve built frontend in production ----------
-const distDir = path.join(__dirname, '..', 'dist')
+const frontendDirectory = resolveFrontendDirectory({
+  env: process.env,
+  serverDirectory: __dirname,
+})
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }))
-if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir))
-  app.get(/.*/, (_req, res) => res.sendFile(path.join(distDir, 'index.html')))
-}
+mountFrontendServing(app, frontendDirectory, { production: process.env.NODE_ENV === 'production' })
 
 app.use((err, _req, res, _next) => {
   const details = err instanceof Error ? err.stack ?? err.message : String(err)

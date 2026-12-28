@@ -52,7 +52,7 @@ test('schema preserves approved plans, free-trial duration, restrictions, and cr
     assert.match(schema, new RegExp(`\\('${name}'.*?, ${price},`, 's'))
   }
   assert.match(schema, /status <> 'trial' OR trial_ends_at IS NOT NULL/)
-  assert.match(schema, /now\(\) \+ interval '30 days'/)
+  assert.match(schema, /now\(\) \+ interval '7 days'/)
   assert.match(schema, /s\.trial_ends_at > p_at/)
   assert.match(schema, /s\.status = 'active'/)
   assert.doesNotMatch(schema, /s\.status = 'past_due'[\s\S]{0,80}THEN TRUE/)

@@ -1,10 +1,11 @@
 import crypto from 'node:crypto'
+import { EMAIL_OTP_VALIDITY_MINUTES } from '../email-smtp.js'
+import { TRIAL_DURATION_MS } from '../subscription-policy.js'
 
 export const GOOGLE_ONBOARDING_BUSINESS_NAME = 'Google Business (Onboarding)'
 
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000
-const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000
-const EMAIL_OTP_DURATION_MS = 10 * 60 * 1000
+const EMAIL_OTP_DURATION_MS = EMAIL_OTP_VALIDITY_MINUTES * 60 * 1000
 const EMAIL_OTP_MAX_ATTEMPTS = 5
 const GOOGLE_OAUTH_STATE_DURATION_MS = 10 * 60 * 1000
 
@@ -31,6 +32,10 @@ function assertSafeBusinessId(value) {
     throw new Error('MariaDB returned an invalid business identifier.')
   }
   return value
+}
+
+function validKenyanPhone(value) {
+  return /^(\+?254|0)[17]\d{8}$/.test(value)
 }
 
 function createdId(result, entity) {
@@ -95,7 +100,7 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
     )
     await tx.execute(
       'INSERT INTO notifications (business_id, type, title, message) VALUES (?, ?, ?, ?)',
-      [businessId, 'welcome', 'Welcome to HESABU HELA', 'Your 30-day free trial has started. Add your products to begin selling.']
+      [businessId, 'welcome', 'Welcome to HESABU HELA', 'Your 7-day free trial has started. Add your products to begin selling.']
     )
     await writeAudit(tx, businessId, auditAction, 'businesses', businessId, { email })
 
@@ -211,7 +216,28 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
       })
     },
 
-    async authenticateGoogle({ googleSub, email, fullName, intent, registration = null }) {
+    async requiresGoogleOnboarding(session) {
+      const userId = Number(session?.user_id)
+      const businessId = Number(session?.business_id)
+      if (!Number.isSafeInteger(userId) || userId < 1
+        || !Number.isSafeInteger(businessId) || businessId < 1) return false
+      const rows = await database.select(
+        `SELECT business.name, user.email_verified FROM businesses AS business
+         JOIN business_members AS member
+           ON member.business_id = business.id AND member.user_id = ?
+         JOIN users AS user ON user.id = member.user_id
+         WHERE business.id = ? AND member.status = 'active' AND member.role = 'owner'
+           AND user.google_sub IS NOT NULL
+         LIMIT 1`,
+        [userId, businessId]
+      )
+      return Boolean(rows[0] && (
+        Number(rows[0].email_verified) !== 1
+        || rows[0].name === GOOGLE_ONBOARDING_BUSINESS_NAME
+      ))
+    },
+
+    async authenticateGoogle({ googleSub, email, fullName, intent }) {
       try {
         return await database.transaction(async (tx) => {
           const linkedUsers = await tx.select(
@@ -220,15 +246,36 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
           )
           const linkedUser = linkedUsers[0]
           if (linkedUser) {
-            if (Number(linkedUser.email_verified) !== 1) return { kind: 'identity_conflict' }
             const memberships = await tx.select(
-              `SELECT member.business_id FROM business_members AS member
-               WHERE member.user_id = ? AND member.status = 'active'
+              `SELECT member.business_id, member.role, member.status,
+                      business.name AS business_name
+               FROM business_members AS member
+               JOIN businesses AS business ON business.id = member.business_id
+               WHERE member.user_id = ?
                ORDER BY member.id LIMIT 1`,
               [linkedUser.id]
             )
-            if (!memberships[0]) return { kind: 'no_membership' }
-            const businessId = assertSafeBusinessId(memberships[0].business_id)
+            const membership = memberships[0]
+            if (membership && membership.status !== 'active') return { kind: 'no_membership' }
+            const unfinished = !membership
+              || membership.business_name === GOOGLE_ONBOARDING_BUSINESS_NAME
+            if (Number(linkedUser.email_verified) !== 1 || unfinished) {
+              if (Number(linkedUser.email_verified) === 1 || unfinished) {
+                await tx.execute(
+                  `UPDATE users SET email_verified = 0, email_otp_hash = NULL,
+                   email_otp_expires_at = NULL, email_otp_attempts = 0,
+                   email_otp_sent_at = NULL WHERE id = ?`,
+                  [linkedUser.id]
+                )
+              }
+              await tx.execute('DELETE FROM sessions WHERE user_id = ?', [linkedUser.id])
+              return {
+                kind: 'pending_registration',
+                userId: Number(linkedUser.id),
+                step: membership && !unfinished ? 'verification' : 'onboarding',
+              }
+            }
+            const businessId = assertSafeBusinessId(membership.business_id)
             const businesses = await tx.select(
               'SELECT * FROM businesses WHERE id = ? LIMIT 1',
               [businessId]
@@ -245,57 +292,18 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
           )
           if (emailUsers.length) return { kind: 'email_conflict' }
           if (intent !== 'register') return { kind: 'unknown_identity' }
-
-          const plans = await tx.select(
-            `SELECT * FROM plans WHERE is_active = 1
-             ORDER BY CASE WHEN name IN ('Mwananchi Business', 'Business') THEN 0 ELSE 1 END,
-               monthly_price_kes LIMIT 1`
-          )
-          const plan = plans[0]
-          if (!plan) return { kind: 'missing_plan' }
-
-          const startedAt = now()
-          const trialEndsAt = new Date(startedAt.getTime() + TRIAL_DURATION_MS)
-          const businessName = typeof registration?.businessName === 'string' && registration.businessName.trim()
-             ? registration.businessName.trim()
-             : GOOGLE_ONBOARDING_BUSINESS_NAME
-          const ownerName = typeof registration?.ownerName === 'string' && registration.ownerName.trim()
-             ? registration.ownerName.trim()
-             : fullName
-          const phone = typeof registration?.phone === 'string' ? registration.phone.trim() : ''
-          const businessType = typeof registration?.businessType === 'string' && registration.businessType.trim()
-             ? registration.businessType.trim()
-             : 'general_retail'
-          const location = typeof registration?.location === 'string' ? registration.location.trim() : ''
-          const onboardingRequired = businessName === GOOGLE_ONBOARDING_BUSINESS_NAME
           const userResult = await tx.execute(
             `INSERT INTO users
               (email, password_hash, full_name, phone, email_verified, google_sub,
                email_otp_hash, email_otp_expires_at, email_otp_attempts, email_otp_sent_at)
-             VALUES (?, NULL, ?, ?, 1, ?, NULL, NULL, 0, NULL)`,
-             [email, ownerName, phone || null, googleSub]
+             VALUES (?, NULL, ?, NULL, 0, ?, NULL, NULL, 0, NULL)`,
+             [email, fullName, googleSub]
           )
           const userId = createdId(userResult, 'user')
-          const created = await createOwnerBusiness(tx, {
-            userId,
-            email,
-             businessName,
-             ownerName,
-             phone,
-             businessType,
-             location,
-            plan,
-            startedAt,
-            trialEndsAt,
-            auditAction: 'auth.google_register',
-          })
-          const token = await insertSession(tx, userId, created.businessId)
           return {
-            kind: 'authenticated',
-            token,
-            business: created.business,
-            registration: true,
-            onboardingRequired,
+            kind: 'pending_registration',
+            userId,
+            step: 'onboarding',
           }
         })
       } catch (error) {
@@ -304,49 +312,170 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
       }
     },
 
-    async completeGoogleOnboarding({ userId, businessId, businessName, ownerName, phone, businessType, location }) {
-      return database.transaction(async (tx) => {
-        const memberships = await tx.select(
-          `SELECT id FROM business_members
-           WHERE business_id = ? AND user_id = ? AND role = 'owner' AND status = 'active'
-           LIMIT 1 FOR UPDATE`,
-          [businessId, userId]
-        )
-        if (!memberships[0]) return { kind: 'no_membership' }
-        const businesses = await tx.select(
-          'SELECT id, name FROM businesses WHERE id = ? LIMIT 1 FOR UPDATE',
-          [businessId]
-        )
-        if (!businesses[0]) return { kind: 'no_membership' }
+    async getPendingGoogleRegistration(userId) {
+      if (!Number.isSafeInteger(Number(userId)) || Number(userId) < 1) return { kind: 'not_pending' }
+      const users = await database.select(
+        `SELECT id, email, full_name, phone,
+          GREATEST(0, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3),
+            DATE_ADD(email_otp_sent_at, INTERVAL 1 MINUTE))) AS otp_retry_after_seconds
+         FROM users
+         WHERE id = ? AND google_sub IS NOT NULL AND email_verified = 0 LIMIT 1`,
+        [Number(userId)]
+      )
+      const user = users[0]
+      if (!user) return { kind: 'not_pending' }
+      const memberships = await database.select(
+        `SELECT business.id, business.name, business.phone, member.role, member.status
+         FROM business_members AS member
+         JOIN businesses AS business ON business.id = member.business_id
+         WHERE member.user_id = ? ORDER BY member.id LIMIT 1`,
+        [user.id]
+      )
+      const membership = memberships[0]
+      if (!membership) {
+        return {
+          kind: 'pending',
+          step: 'onboarding',
+          email: user.email,
+          fullName: user.full_name,
+          phone: user.phone,
+          retryAfterSeconds: Number(user.otp_retry_after_seconds) || 0,
+        }
+      }
+      if (membership.status !== 'active') return { kind: 'not_pending' }
+      if (membership.role !== 'owner' && membership.name === GOOGLE_ONBOARDING_BUSINESS_NAME) {
+        return { kind: 'not_pending' }
+      }
+      return {
+        kind: 'pending',
+        step: membership.name === GOOGLE_ONBOARDING_BUSINESS_NAME ? 'onboarding' : 'verification',
+        email: user.email,
+        fullName: user.full_name,
+        phone: user.phone ?? membership.phone,
+        businessName: membership.name === GOOGLE_ONBOARDING_BUSINESS_NAME ? '' : membership.name,
+        retryAfterSeconds: Number(user.otp_retry_after_seconds) || 0,
+      }
+    },
 
-        await tx.execute(
-          `UPDATE businesses
-           SET name = ?, business_type = ?, phone = ?, location = ?, updated_at = UTC_TIMESTAMP(3)
-           WHERE id = ?`,
-          [businessName, businessType, phone || null, location || null, businessId]
+    async completeGoogleOnboarding({ userId, businessName, phone, emailOtpHash }) {
+      const normalizedBusinessName = typeof businessName === 'string' ? businessName.trim() : ''
+      if (normalizedBusinessName.length < 2 || normalizedBusinessName.length > 191
+        || normalizedBusinessName === GOOGLE_ONBOARDING_BUSINESS_NAME) {
+        return { kind: 'invalid_business_name' }
+      }
+      const normalizedPhone = typeof phone === 'string' ? phone.replace(/[\s-]/g, '') : ''
+      if (!validKenyanPhone(normalizedPhone)) return { kind: 'invalid_phone' }
+      if (typeof emailOtpHash !== 'string' || !/^[a-f0-9]{64}$/.test(emailOtpHash)) {
+        throw new TypeError('Google onboarding requires a valid OTP hash.')
+      }
+      return database.transaction(async (tx) => {
+        const users = await tx.select(
+          `SELECT id, email, full_name, phone, email_verified, google_sub
+           FROM users WHERE id = ? LIMIT 1 FOR UPDATE`,
+          [userId]
         )
-        await tx.execute(
-          `UPDATE business_members
-           SET full_name = ?, phone = ?
-           WHERE business_id = ? AND user_id = ? AND role = 'owner'`,
-          [ownerName, phone || null, businessId, userId]
+        const user = users[0]
+        if (!user || !user.google_sub || Number(user.email_verified) === 1) return { kind: 'not_pending' }
+        const memberships = await tx.select(
+          `SELECT business.id, business.name, business.phone, member.role, member.status
+           FROM business_members AS member
+           JOIN businesses AS business ON business.id = member.business_id
+           WHERE member.user_id = ? ORDER BY member.id LIMIT 1 FOR UPDATE`,
+          [userId]
         )
-        await tx.execute(
-          `UPDATE users SET full_name = ?, phone = ?
-           WHERE id = ?`,
-          [ownerName, phone || null, userId]
+        const existingMembership = memberships[0]
+        const startedAt = now()
+        const expiresAt = new Date(startedAt.getTime() + EMAIL_OTP_DURATION_MS)
+        const ownerName = String(user.full_name ?? '').trim() || user.email.split('@')[0]
+        const businessType = 'general_retail'
+        const location = ''
+
+        if (existingMembership) {
+          if (existingMembership.role !== 'owner' || existingMembership.status !== 'active') {
+            return { kind: 'membership_conflict' }
+          }
+          if (existingMembership.name !== GOOGLE_ONBOARDING_BUSINESS_NAME) {
+            return {
+              kind: 'already_onboarded',
+              email: user.email,
+              businessName: existingMembership.name,
+            }
+          }
+          const recent = await tx.select(
+            `SELECT email_otp_sent_at > DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 MINUTE) AS recently_sent,
+             GREATEST(1, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3),
+               DATE_ADD(email_otp_sent_at, INTERVAL 1 MINUTE))) AS retry_after_seconds
+             FROM users WHERE id = ?`,
+            [userId]
+          )
+          if (Number(recent[0]?.recently_sent) === 1) {
+            return {
+              kind: 'rate_limited',
+              retryAfterSeconds: Math.min(60, Number(recent[0]?.retry_after_seconds) || 60),
+            }
+          }
+          await tx.execute(
+            `UPDATE businesses
+             SET name = ?, business_type = ?, phone = ?, updated_at = UTC_TIMESTAMP(3)
+             WHERE id = ? AND name = ?`,
+            [normalizedBusinessName, businessType, normalizedPhone, existingMembership.id,
+              GOOGLE_ONBOARDING_BUSINESS_NAME]
+          )
+          await tx.execute(
+            `UPDATE business_members SET full_name = ?, phone = ?
+             WHERE business_id = ? AND user_id = ? AND role = 'owner' AND status = 'active'`,
+            [ownerName, normalizedPhone, existingMembership.id, userId]
+          )
+          await tx.execute(
+            `UPDATE users SET phone = ?, email_otp_hash = ?, email_otp_expires_at = ?,
+             email_otp_attempts = 0, email_otp_sent_at = UTC_TIMESTAMP(3)
+             WHERE id = ? AND email_verified = 0 AND google_sub IS NOT NULL`,
+            [normalizedPhone, emailOtpHash, databaseTimestamp(expiresAt), userId]
+          )
+          await writeAudit(tx, existingMembership.id, 'auth.google_onboarding', 'businesses',
+            existingMembership.id, { businessName: normalizedBusinessName, phone: normalizedPhone })
+          const updated = await tx.select('SELECT * FROM businesses WHERE id = ? LIMIT 1', [existingMembership.id])
+          return {
+            kind: 'pending_verification',
+            email: user.email,
+            business: updated[0] ?? null,
+          }
+        }
+
+        const plans = await tx.select(
+          `SELECT * FROM plans WHERE is_active = 1
+           ORDER BY CASE WHEN name IN ('Mwananchi Business', 'Business') THEN 0 ELSE 1 END,
+             monthly_price_kes LIMIT 1`
         )
+        const plan = plans[0]
+        if (!plan) return { kind: 'missing_plan' }
+        const trialEndsAt = new Date(startedAt.getTime() + TRIAL_DURATION_MS)
         await tx.execute(
-          `UPDATE branches SET name = 'Main Branch', location = ?
-           WHERE business_id = ? AND is_default = 1`,
-          [location || null, businessId]
+          `UPDATE users SET phone = ?, email_otp_hash = ?, email_otp_expires_at = ?,
+           email_otp_attempts = 0, email_otp_sent_at = UTC_TIMESTAMP(3)
+           WHERE id = ? AND email_verified = 0 AND google_sub IS NOT NULL`,
+          [normalizedPhone, emailOtpHash, databaseTimestamp(expiresAt), userId]
         )
-        await writeAudit(tx, businessId, 'auth.google_onboarding', 'businesses', businessId, {
-          businessName,
+        const created = await createOwnerBusiness(tx, {
+          userId,
+          email: user.email,
+          businessName: normalizedBusinessName,
+          ownerName,
+          phone: normalizedPhone,
           businessType,
+          location,
+          plan,
+          startedAt,
+          trialEndsAt,
+          auditAction: 'auth.google_onboarding',
         })
-        const updated = await tx.select('SELECT * FROM businesses WHERE id = ? LIMIT 1', [businessId])
-        return { kind: 'completed', business: updated[0] ?? null }
+        return {
+          kind: 'pending_verification',
+          email: user.email,
+          business: created.business,
+          trialStartedAt: startedAt.toISOString(),
+          trialEndsAt: trialEndsAt.toISOString(),
+        }
       })
     },
 
@@ -432,23 +561,30 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
           return { kind: attempts >= EMAIL_OTP_MAX_ATTEMPTS ? 'too_many_attempts' : 'invalid_code' }
         }
 
+        const memberships = await tx.select(
+          `SELECT member.business_id, member.role, member.status,
+                  business.name AS business_name
+           FROM business_members AS member
+           JOIN businesses AS business ON business.id = member.business_id
+           WHERE member.user_id = ? AND member.status = 'active'
+           ORDER BY member.id LIMIT 1`,
+          [user.id]
+        )
+        if (!memberships[0]) return { kind: 'onboarding_required' }
+        if (user.google_sub && memberships[0].business_name === GOOGLE_ONBOARDING_BUSINESS_NAME) {
+          return { kind: 'onboarding_required' }
+        }
+        if (user.google_sub && memberships[0].status !== 'active') return { kind: 'onboarding_required' }
+        const businessId = assertSafeBusinessId(memberships[0].business_id)
+        const businesses = await tx.select('SELECT * FROM businesses WHERE id = ? LIMIT 1', [businessId])
+        if (!businesses[0]) return { kind: 'onboarding_required' }
         await tx.execute(
           `UPDATE users SET email_verified = 1, email_otp_hash = NULL,
            email_otp_expires_at = NULL, email_otp_attempts = 0 WHERE id = ? AND email_verified = 0`,
           [user.id]
         )
-        const memberships = await tx.select(
-          `SELECT member.business_id FROM business_members AS member
-           WHERE member.user_id = ? AND member.status = 'active'
-           ORDER BY member.id LIMIT 1`,
-          [user.id]
-        )
-        if (!memberships[0]) return { kind: 'no_membership' }
-        const businessId = assertSafeBusinessId(memberships[0].business_id)
         const token = await insertSession(tx, user.id, businessId)
         await writeAudit(tx, businessId, 'auth.email_verified', 'users', user.id, { email })
-        const businesses = await tx.select('SELECT * FROM businesses WHERE id = ? LIMIT 1', [businessId])
-        if (!businesses[0]) throw new Error('Verified account business could not be read.')
         return { kind: 'authenticated', token, business: businesses[0] }
       })
     },
@@ -462,14 +598,21 @@ export function createMariaDbAuth(database, { now = () => new Date(), createToke
         const user = users[0]
         if (!user || Number(user.email_verified) === 1) return { kind: 'accepted', shouldSend: false }
         const recent = await tx.select(
-          `SELECT email_otp_sent_at > DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 MINUTE) AS recently_sent
+          `SELECT email_otp_sent_at > DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 MINUTE) AS recently_sent,
+             GREATEST(1, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(3),
+               DATE_ADD(email_otp_sent_at, INTERVAL 1 MINUTE))) AS retry_after_seconds
            FROM users WHERE id = ?`,
           [user.id]
         )
-        if (Number(recent[0]?.recently_sent) === 1) return { kind: 'accepted', shouldSend: false }
+        if (Number(recent[0]?.recently_sent) === 1) {
+          return {
+            kind: 'rate_limited',
+            retryAfterSeconds: Math.min(60, Number(recent[0]?.retry_after_seconds) || 60),
+          }
+        }
         await tx.execute(
           `UPDATE users SET email_otp_hash = ?,
-           email_otp_expires_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 10 MINUTE),
+           email_otp_expires_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ${EMAIL_OTP_VALIDITY_MINUTES} MINUTE),
            email_otp_attempts = 0, email_otp_sent_at = UTC_TIMESTAMP(3)
            WHERE id = ? AND email_verified = 0`,
           [codeHash, user.id]

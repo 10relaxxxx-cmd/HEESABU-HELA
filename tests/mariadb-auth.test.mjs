@@ -23,6 +23,7 @@ function fakeDatabase({
   subscriptions = [],
   branches = [],
   owners = [],
+  recentlySent = false,
   failOnSql,
 } = {}) {
   const state = { writes: [], commits: 0, rollbacks: 0, selected: [] }
@@ -30,7 +31,9 @@ function fakeDatabase({
     state.selected.push({ sql, values })
     if (sql.includes('FROM users WHERE email')) return users.length ? users : existingUsers
     if (sql.includes('FROM users AS user WHERE user.email')) return users.length ? users : existingUsers
-    if (sql.includes('email_otp_sent_at > DATE_SUB')) return [{ recently_sent: 0 }]
+    if (sql.includes('email_otp_sent_at > DATE_SUB')) {
+      return [{ recently_sent: recentlySent ? 1 : 0, retry_after_seconds: recentlySent ? 37 : 0 }]
+    }
     if (sql.includes('FROM plans WHERE is_active')) return plans
     if (sql.includes('FROM businesses AS business')) return businesses
     if (sql.includes('FROM business_members AS member')) {
@@ -107,7 +110,14 @@ test('MariaDB registration atomically creates a pending owner, trial, and one-ti
   assert.equal(result.business.id, 42)
   assert.equal(result.plan.id, 7)
   assert.equal(result.trialStartedAt, fixedNow.toISOString())
-  assert.equal(result.trialEndsAt, '2026-02-01T03:04:05.000Z')
+  assert.equal(result.trialEndsAt, '2026-01-09T03:04:05.000Z')
+  assert.equal(
+    Date.parse(result.trialEndsAt) - Date.parse(result.trialStartedAt),
+    7 * 24 * 60 * 60 * 1000,
+  )
+  const subscriptionInsert = state.writes.find(({ sql }) => sql.startsWith('INSERT INTO subscriptions'))
+  assert.equal(subscriptionInsert.values[2], '2026-01-09 03:04:05.000')
+  assert.equal(subscriptionInsert.values[3], '2026-01-02 03:04:05.000')
   assert.equal(state.commits, 1)
   assert.equal(state.rollbacks, 0)
 
@@ -225,6 +235,26 @@ test('MariaDB invalid email codes increment attempts without creating sessions',
   assert.equal(state.writes.some(({ sql }) => sql.includes('INSERT INTO sessions')), false)
 })
 
+test('MariaDB expired email codes are cleared without verifying or creating a session', async () => {
+  const users = [{
+    id: 11,
+    email: 'owner@example.test',
+    email_verified: 0,
+    email_otp_hash: 'a'.repeat(64),
+    email_otp_current: 0,
+    email_otp_attempts: 0,
+  }]
+  const { database, state } = fakeDatabase({ users })
+  const auth = createMariaDbAuth(database)
+
+  assert.deepEqual(await auth.verifyEmail({ email: 'owner@example.test', codeHash: 'a'.repeat(64) }), {
+    kind: 'expired_code',
+  })
+  assert.ok(state.writes.some(({ sql }) => sql.includes('SET email_otp_hash = NULL')))
+  assert.equal(state.writes.some(({ sql }) => sql.includes('SET email_verified = 1')), false)
+  assert.equal(state.writes.some(({ sql }) => sql.includes('INSERT INTO sessions')), false)
+})
+
 test('MariaDB resend persists only a hash and applies the resend interval', async () => {
   const users = [{ id: 11, email: 'owner@example.test', email_verified: 0 }]
   const { database, state } = fakeDatabase({ users })
@@ -235,8 +265,22 @@ test('MariaDB resend persists only a hash and applies the resend interval', asyn
   assert.deepEqual(result, { kind: 'accepted', shouldSend: true })
   const update = state.writes.find(({ sql }) => sql.includes('SET email_otp_hash = ?'))
   assert.equal(update.values[0], 'c'.repeat(64))
+  const expiryUpdate = state.writes.find(({ sql }) => sql.includes('email_otp_expires_at = DATE_ADD'))
+  assert.match(expiryUpdate.sql, /INTERVAL 10 MINUTE/)
   const throttleQuery = state.selected.find(({ sql }) => sql.includes('email_otp_sent_at > DATE_SUB'))
   assert.match(throttleQuery.sql, /DATE_SUB\(UTC_TIMESTAMP\(3\), INTERVAL 1 MINUTE\)/)
+})
+
+test('MariaDB OTP resend returns the remaining cooldown without replacing the code', async () => {
+  const users = [{ id: 11, email: 'owner@example.test', email_verified: 0 }]
+  const { database, state } = fakeDatabase({ users, recentlySent: true })
+  const auth = createMariaDbAuth(database)
+
+  assert.deepEqual(await auth.resendEmailOtp({
+    email: 'owner@example.test',
+    codeHash: 'c'.repeat(64),
+  }), { kind: 'rate_limited', retryAfterSeconds: 37 })
+  assert.equal(state.writes.length, 0)
 })
 
 test('MariaDB session lookup enforces server-side expiry and active business membership', async () => {

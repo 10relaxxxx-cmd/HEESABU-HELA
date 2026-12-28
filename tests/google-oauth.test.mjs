@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import test from 'node:test'
 import { createGoogleOAuthService, getGoogleOAuthConfig } from '../server/google-oauth.js'
+import { googleCallbackRedirect } from '../server/google-redirect.js'
 
 const fixedNow = Date.parse('2026-01-02T03:04:05.000Z')
 const config = {
@@ -49,6 +50,7 @@ function createFlow({
     async consumeGoogleOAuthState(stateHash) {
       consumed++
       if (!stateExists || stateHash !== persistedState.stateHash) return null
+      const registration = persistedState.registration ?? {}
       return {
         state_hash: persistedState.stateHash,
         nonce_hash: persistedState.nonceHash,
@@ -57,11 +59,11 @@ function createFlow({
         user_id: persistedState.userId,
         session_id: persistedState.sessionId,
         frontend_origin: 'https://kinyua.co.ke',
-        business_name: 'Google shop',
-        owner_name: 'Google Owner',
-        phone: '0712345678',
-        business_type: 'retail_shop',
-        location: 'Nairobi',
+        business_name: registration.businessName ?? null,
+        owner_name: registration.ownerName ?? null,
+        phone: registration.phone ?? null,
+        business_type: registration.businessType ?? null,
+        location: registration.location ?? null,
       }
     },
     async authenticateGoogle(input) {
@@ -170,6 +172,56 @@ test('Google registration start accepts an intent with no business details', asy
   assert.equal(flow.persistedState.registration, null)
 })
 
+test('Google signup callback completes without business details for onboarding', async () => {
+  const flow = createFlow({
+    authResult: { kind: 'pending_registration', userId: 17, step: 'onboarding' },
+  })
+  const started = await flow.service.start({
+    intent: 'register',
+    frontendOrigin: 'https://kinyua.co.ke',
+  })
+
+  const result = await flow.service.complete({
+    state: started.state,
+    cookieState: started.state,
+    code: 'mock-authorization-code',
+  })
+
+  assert.equal(result.kind, 'pending_registration')
+  assert.equal(flow.authenticateInput.intent, 'register')
+  assert.deepEqual(flow.authenticateInput.registration, {
+    businessName: null,
+    ownerName: null,
+    phone: null,
+    businessType: null,
+    location: null,
+  })
+  assert.equal(
+    googleCallbackRedirect(result, new Set(['https://kinyua.co.ke'])),
+    'https://kinyua.co.ke/business-onboarding?google=pending'
+  )
+})
+
+test('Google callback directs pending verification to OTP and failures away from the homepage', () => {
+  const origins = new Set(['https://kinyua.co.ke'])
+  assert.equal(
+    googleCallbackRedirect({
+      kind: 'pending_registration',
+      step: 'verification',
+      frontendOrigin: 'https://kinyua.co.ke',
+    }, origins),
+    'https://kinyua.co.ke/google-email-verification?google=pending'
+  )
+  assert.equal(
+    googleCallbackRedirect({ kind: 'failed', intent: 'register' }, origins),
+    'https://kinyua.co.ke/signup?google=failed'
+  )
+  assert.equal(
+    googleCallbackRedirect({ kind: 'failed' }, new Set()),
+    '/signin?google=failed'
+  )
+})
+
 test('Google callback exchanges the code with PKCE and authenticates verified Google claims', async () => {
   const flow = createFlow()
   const started = await flow.service.start({
@@ -230,7 +282,7 @@ test('Google callback rejects invalid claims before account lookup or session cr
     await t.test(label, async () => {
       const flow = createFlow()
       const started = await flow.service.start({
-        intent: 'login',
+        intent: 'register',
         frontendOrigin: 'https://kinyua.co.ke',
       })
       flow.setPayload(validPayload(flow.authOptions.nonce, overrides))

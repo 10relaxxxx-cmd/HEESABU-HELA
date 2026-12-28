@@ -35,6 +35,11 @@ export function ProductsPage() {
     api.get<Supplier[]>('/suppliers').then(setSuppliers).catch(() => {})
   }, [])
 
+  useEffect(() => {
+    window.addEventListener('hh-assistant-catalog-change', refresh)
+    return () => window.removeEventListener('hh-assistant-catalog-change', refresh)
+  }, [refresh])
+
   const filtered = useMemo(() => {
     let list = products.filter((p) => showArchived ? true : p.is_active)
     if (search.trim()) {

@@ -147,7 +147,7 @@ test('Neon migration executes and enforces PostgreSQL constraints on a disposabl
       'SELECT trial_ends_at - created_at AS duration FROM subscriptions WHERE id = $1',
       [trial.rows[0].id]
     )
-    assert.equal(trialInfo.rows[0].duration, '30 days')
+    assert.equal(trialInfo.rows[0].duration, '7 days')
     assert.equal((await client.query('SELECT public.business_operations_allowed($1)', [tenantOne])).rows[0].business_operations_allowed, true)
     await client.query(
       'UPDATE subscriptions SET trial_ends_at = now() - interval \'1 second\' WHERE business_id = $1',

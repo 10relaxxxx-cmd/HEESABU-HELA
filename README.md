@@ -98,7 +98,7 @@ payment row IDs; it never deletes or merges payment history.
 - **Sales:** Express recomputes prices/totals and performs sale, payment, stock,
   and customer-balance changes in a SQLite transaction. Idempotency uses
   `idempotency_key`; unpaid/partial credit sales remain supported.
-- **Trials:** Express registration creates a 30-day trial without a payment
+- **Trials:** Express registration creates a 7-day trial without a payment
   card. PostgreSQL trial creation and subscription-state rules are specified
   separately in [Neon-Migration-Plan.md](./Neon-Migration-Plan.md).
 - **Gross profit:** revenue minus the cost price recorded on each sale line at the
@@ -112,7 +112,7 @@ payment row IDs; it never deletes or merges payment history.
 - [x] App opens directly on the dashboard (no route guards); business registration added at `/signup` (per product decision reversal)
 - [x] SQLite schema with integer IDs, foreign keys, indexes, and constraints
 - [x] Business onboarding with plan selection
-- [x] Server-side 30-day trial creation (one per user)
+- [x] Server-side 7-day trial creation (one per user)
 - [x] Dashboard layout (sidebar, topbar, branch selector, notifications, subscription badge)
 
 ### Phase 2 — Inventory Engine ✅
@@ -171,7 +171,7 @@ payment row IDs; it never deletes or merges payment history.
 - [x] Trial expiry enforced on every request (no cron needed): `subscriptionState()` flips trial→expired past `trial_ends_at` and active→expired past `current_period_end`
 
 ### Phase 9 — Business Registration & Accounts ✅
-- [x] `POST /api/auth/register` — creates user, business, default branch, owner membership, 30-day trial, session
+- [x] `POST /api/auth/register` — creates user, business, default branch, owner membership, 7-day trial, session
 - [x] `POST /api/auth/login` / `POST /api/auth/logout` — session tokens (hashed at rest, 30-day expiry)
 - [x] Passwords hashed with per-user salt via Node `crypto.scrypt` + timing-safe compare
 - [x] Per-request tenant scoping: every API call resolves the caller's business from the Bearer token (AsyncLocalStorage); no token = demo business
@@ -191,7 +191,7 @@ payment row IDs; it never deletes or merges payment history.
 ### Phase 10 — Stop-ship Hardening ✅
 - [x] **AuthN/AuthZ**: every non-public API route requires an active SQLite session (Bearer token); unauthenticated/expired/revoked sessions get **401**; invalid or suspended membership → **403**
 - [x] **Role-based authorization**: `requireRole()` guards all 31 mutating routes — catalogue (owner/admin/manager/inventory_manager), sales (+cashier), operations (+accountant), purchases, admin-only (settings/branches/employees/pay)
-- [x] **Subscription enforcement server-side**: trials are exactly **30 days**; past `trial_ends_at`/`current_period_end` the API flips status to `expired`, bootstrap reports `restricted: true`, and every mutating route returns **403 `SUBSCRIPTION_EXPIRED`** (reads stay open; `/subscription/pay` is exempt so renewal always works)
+- [x] **Subscription enforcement server-side**: new trials are exactly **7 days**; existing 30-day trials retain their original expiry. Past `trial_ends_at`/`current_period_end` the API flips status to `expired`, bootstrap reports `restricted: true`, and every mutating route returns **403 `SUBSCRIPTION_EXPIRED`** (reads stay open; `/subscription/pay` is exempt so renewal always works)
 - [x] **M-Pesa**: simulated activation is unreachable in production; live Daraja requests are disabled in this phase; callback completion remains server-side and idempotent
 - [x] **Demo seeding**: `seed.js` is development-only — skipped when `SEED_DEMO=0`, and in production it requires an explicit `SEED_DEMO=1`
 - [x] **Branch transfers**: `POST /api/inventory/transfer` moves stock atomically between branches (source `branch_stock` must have balance; transfer + `transfer_out`/`transfer_in` ledger rows in one transaction) with a full history UI at `/app/transfers`
@@ -227,10 +227,37 @@ payment row IDs; it never deletes or merges payment history.
 | `SUPPORT_EMAIL` | unset | Inbox that receives submitted support tickets |
 | `EMAIL_OTP_SECRET` | unset | Server-only HMAC secret for email verification OTPs; required for MariaDB |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | unset | Optional server-only Google OAuth 2.0 configuration; callback must be registered in Google Cloud Console |
+| `ASSISTANT_PROVIDER` | `openai-compatible` | Server-side structured-output provider (`openai` or an OpenAI-compatible endpoint) |
+| `ASSISTANT_MODEL` | `gpt-4o-mini` | Provider model name |
+| `ASSISTANT_API_KEY` | unset | Server-only AI provider credential; never expose with a `VITE_` prefix |
+| `ASSISTANT_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API base URL; HTTPS is required except for localhost |
+| `ASSISTANT_TIMEOUT_MS` | `15000` | Provider request timeout, bounded to 1–60 seconds |
 | `AUTH_PROVIDER` | `express` | Express is the sole supported authentication provider |
 | `DATABASE_URL` | unset | Server-only Neon/PostgreSQL URL used only by the explicit migration runner; SQLite startup ignores it |
 | `POSTGRES_POOL_MAX` | `5` | Maximum PostgreSQL pool size for the standalone migration/readiness tools (1–20) |
 | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_SSL` | unset/example only | MariaDB runtime and guarded migration CLI configuration; no credentials are committed |
+
+## AI Product Assistant
+
+The floating assistant is available to the same catalogue roles as product and
+inventory management. It uses the authenticated MariaDB tenant and existing
+product, inventory movement, and audit records. Read-only requests return
+business-scoped results; product, stock, and price changes remain proposals
+until the user reviews and explicitly confirms them. Bulk product proposals are
+limited to 50 rows and support row edits/removal. Confirmed rows are processed
+transactionally with per-row rollback and persistent idempotency.
+
+The provider receives only the user's bounded request/history. It returns a
+strict structured proposal; it cannot select a tenant, issue SQL, or commit a
+change. The assistant uses `/api/assistant/propose`, `/api/assistant/confirm`,
+and `/api/assistant/cancel` on the existing same-origin API. With no provider
+credentials configured, it returns a clear unavailable response.
+
+Migration `008_ai_assistant_operations.sql` adds the MariaDB-only, tenant/user-
+scoped proposal and idempotency store. It has not been executed; review and
+apply it through the existing guarded MariaDB migration process before enabling
+the assistant in production. No database provider or schema migration was run
+as part of this source change.
 
 The Daraja callback secret is currently carried as a query parameter. Express
 error logging redacts query parameters whose names contain `secret`, and no

@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ArrowRight, ShieldCheck, Smartphone, CreditCard, CheckCircle2, Loader2, ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, Phone, User, Building2, MapPin, Headphones, RefreshCw, WifiOff } from 'lucide-react'
 import { Button, Input, Field, Select } from '@/components/ui'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { clearToken, setToken } from '@/lib/auth'
 import { useToast } from '@/components/Toast'
 
@@ -41,7 +41,7 @@ const BUSINESS_TYPES = [
 ]
 
 const BENEFITS = [
-  { icon: ShieldCheck, title: '30-day free trial', desc: 'Full access to every feature. No credit card required.' },
+  { icon: ShieldCheck, title: '7-day free trial', desc: 'Full access to every feature. No credit card required.' },
   { icon: Smartphone, title: 'Subscription management', desc: 'Manage your plan and monitor subscription status.' },
   { icon: CreditCard, title: 'Sell from day one', desc: 'Point of sale, inventory ledger, credit tracking and reports.' },
 ]
@@ -63,6 +63,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
   const [serverError, setServerError] = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null)
+  const [verificationDelivery, setVerificationDelivery] = useState<'sent' | 'failed' | 'required'>('sent')
   const [verificationCode, setVerificationCode] = useState('')
   const [isVerifying, setIsVerifying] = useState(false)
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
@@ -158,6 +159,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
         })
         if (res.requiresEmailVerification) {
           setVerificationEmail(res.email ?? v.email)
+          setVerificationDelivery('sent')
           setResendSeconds(60)
           setServerError(null)
           toast('success', 'A verification code has been sent to your email.')
@@ -178,11 +180,26 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
       navigate('/app', { replace: true })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Something went wrong. Try again.'
-      setServerError(message)
-      if (message.toLowerCase().includes('verify your email')
-        || message.toLowerCase().includes('pending email verification')) {
+      if (err instanceof ApiError && err.code === 'EMAIL_OTP_DELIVERY_FAILED') {
+        setVerificationEmail(err.email ?? values.email)
+        setVerificationDelivery('failed')
+        setResendSeconds(err.retryAfterSeconds ?? 60)
+        setServerError(message)
+      } else if (err instanceof ApiError && err.code === 'EMAIL_VERIFICATION_REQUIRED') {
+        setVerificationEmail(values.email)
+        setVerificationDelivery('required')
+        setResendSeconds(0)
+        setServerError(null)
+      } else {
+        setServerError(message)
+      }
+      if (!(err instanceof ApiError) && (
+        message.toLowerCase().includes('verify your email')
+        || message.toLowerCase().includes('pending email verification')
+      )) {
         const v = values as RegisterForm | LoginForm
         setVerificationEmail(v.email)
+        setVerificationDelivery('required')
       }
     }
   }
@@ -214,10 +231,18 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
     try {
       const result = await api.post<{ message: string }>('/auth/resend-email-otp', { email: verificationEmail })
       setServerError(null)
+      setVerificationDelivery('sent')
       setResendSeconds(60)
       toast('success', result.message)
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : 'Could not resend the verification code.')
+      const message = err instanceof Error ? err.message : 'Could not resend the verification code.'
+      setServerError(message)
+      if (err instanceof ApiError && err.code === 'EMAIL_OTP_DELIVERY_FAILED') {
+        setVerificationDelivery('failed')
+        setResendSeconds(err.retryAfterSeconds ?? 60)
+      } else if (err instanceof ApiError && err.code === 'EMAIL_OTP_RATE_LIMITED') {
+        setResendSeconds(err.retryAfterSeconds ?? 60)
+      }
     } finally {
       setIsVerifying(false)
     }
@@ -355,9 +380,13 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">
                   {verificationEmail
-                    ? 'A six-digit code is on its way. Enter it below to verify your email.'
+                    ? verificationDelivery === 'failed'
+                      ? 'Your account is pending verification, but the code could not be delivered. You are not signed in.'
+                      : verificationDelivery === 'required'
+                        ? 'Your account is not verified yet. Enter your six-digit code or request another one.'
+                        : 'A six-digit code was sent to your email. Enter it below to verify your account.'
                     : isRegister
-                      ? 'Start your 30-day free trial. No card required.'
+                      ? 'Start your 7-day free trial. No card required.'
                       : 'Sign in to your HESABU HELA workspace.'}
                 </p>
               </div>
@@ -377,8 +406,13 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                         <Mail size={18} />
                       </span>
                       <p className="min-w-0 pt-0.5 text-sm leading-5 text-emerald-950">
-                        We sent a code to <strong className="break-all font-semibold">{verificationEmail}</strong>.
-                        <span className="mt-1 block text-xs text-emerald-800/75">It expires in 10 minutes.</span>
+                        {verificationDelivery === 'failed' ? 'We could not deliver a code to ' : 'We sent a code to '}
+                        <strong className="break-all font-semibold">{verificationEmail}</strong>.
+                        <span className="mt-1 block text-xs text-emerald-800/75">
+                          {verificationDelivery === 'failed'
+                            ? 'Your account remains unverified. Request a fresh code when the resend timer allows.'
+                            : 'The code expires in 10 minutes.'}
+                        </span>
                       </p>
                     </div>
                   </div>
@@ -413,6 +447,7 @@ export function AuthPage({ mode }: { mode: 'register' | 'login' }) {
                     className="mt-2 min-h-10 w-full rounded-lg px-3 text-sm font-medium text-slate-500 transition hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-600/15"
                     onClick={() => {
                       setVerificationEmail(null)
+                      setVerificationDelivery('sent')
                       setVerificationCode('')
                       setResendSeconds(0)
                       setServerError(null)
@@ -561,33 +596,55 @@ export function BusinessOnboardingPage() {
   const [loadingSession, setLoadingSession] = useState(true)
   const [saving, setSaving] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
+  const [email, setEmail] = useState('')
   const [form, setForm] = useState({
     businessName: '',
-    ownerName: '',
     phone: '',
-    businessType: 'retail_shop',
-    location: '',
   })
 
   useEffect(() => {
-    void api.get<{ business: { name: string }; onboardingRequired: boolean }>('/auth/google/session')
-      .then(({ onboardingRequired }) => {
-        if (!onboardingRequired) navigate('/app', { replace: true })
+    clearToken()
+    void api.get<{
+      step: 'onboarding' | 'verification'
+      email: string
+      phone?: string | null
+    }>('/auth/google/registration')
+      .then((registration) => {
+        setEmail(registration.email)
+        if (registration.step === 'verification') {
+          navigate('/google-email-verification', { replace: true })
+          return
+        }
+        if (registration.phone) setForm((current) => ({ ...current, phone: registration.phone ?? '' }))
       })
-      .catch(() => navigate('/signin', { replace: true }))
+      .catch((err) => setServerError(err instanceof Error
+        ? err.message
+        : 'Google registration could not be loaded. Start again with Google.'))
       .finally(() => setLoadingSession(false))
   }, [navigate])
 
   async function submitOnboarding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setServerError(null)
+    if (!phoneRegex.test(form.phone.replace(/[\s-]/g, ''))) {
+      setServerError('Enter a valid Kenyan phone number (e.g. 0712 345 678).')
+      return
+    }
     setSaving(true)
     try {
-      await api.post('/auth/google/onboarding', form)
-      toast('success', 'Business details saved.')
-      navigate('/app', { replace: true })
+      await api.post('/auth/google/onboarding', {
+        businessName: form.businessName,
+        phone: form.phone.replace(/[\s-]/g, ''),
+      })
+      toast('success', `A verification code was sent to ${email}.`)
+      navigate('/google-email-verification', { replace: true })
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : 'Could not save business details.')
+      if (err instanceof ApiError && err.code === 'EMAIL_OTP_DELIVERY_FAILED') {
+        toast('error', 'Business details saved, but the verification email could not be delivered.')
+        navigate('/google-email-verification?delivery=failed', { replace: true })
+      } else {
+        setServerError(err instanceof Error ? err.message : 'Could not save business details.')
+      }
     } finally {
       setSaving(false)
     }
@@ -605,34 +662,162 @@ export function BusinessOnboardingPage() {
     <div className="flex min-h-[100svh] items-center justify-center bg-[#f6faf8] px-4 py-10">
       <main className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
         <h1 className="text-2xl font-bold text-slate-900">Complete your business details</h1>
-        <p className="mt-2 text-sm text-slate-500">Your Google identity is verified. Add these details before opening the POS dashboard.</p>
+        <p className="mt-2 text-sm text-slate-500">
+          Your Google identity is verified. Enter your business name and Kenyan phone number. We will email a six-digit verification code to <strong className="break-all">{email}</strong>. You cannot access the application until your email is verified.
+        </p>
         {serverError && <div className="mt-5 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{serverError}</div>}
         <form onSubmit={submitOnboarding} className="mt-6 space-y-4">
           <Field label="Business name">
             <Input required minLength={2} maxLength={191} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Pwani Fresh Mart" />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Your full name">
-              <Input required minLength={2} maxLength={191} value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} />
-            </Field>
-            <Field label="Phone">
-              <Input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="0712 345 678" inputMode="tel" />
-            </Field>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Business type">
-              <Select value={form.businessType} onChange={(e) => setForm({ ...form, businessType: e.target.value })}>
-                {BUSINESS_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </Select>
-            </Field>
-            <Field label="Location (optional)">
-              <Input maxLength={191} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="e.g. Mombasa" />
-            </Field>
-          </div>
-          <Button type="submit" disabled={saving} className="h-12 w-full !rounded-xl !bg-emerald-700 !text-white">
-            {saving ? <><Loader2 size={17} className="animate-spin" /> Saving details…</> : <>Continue to dashboard <ArrowRight size={17} /></>}
+          <Field label="Phone number">
+            <Input
+              required
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="0712 345 678"
+              inputMode="tel"
+              autoComplete="tel"
+            />
+          </Field>
+          <Button type="submit" disabled={saving || loadingSession || !email} className="h-12 w-full !rounded-xl !bg-emerald-700 !text-white">
+            {saving ? <><Loader2 size={17} className="animate-spin" /> Saving details…</> : <>Save and verify email <ArrowRight size={17} /></>}
           </Button>
         </form>
+      </main>
+    </div>
+  )
+}
+
+export function GoogleEmailVerificationPage() {
+  const navigate = useNavigate()
+  const toast = useToast()
+  const [email, setEmail] = useState('')
+  const [code, setCode] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [resendSeconds, setResendSeconds] = useState(0)
+  const [deliveryFailed, setDeliveryFailed] = useState(
+    () => new URLSearchParams(window.location.search).get('delivery') === 'failed'
+  )
+
+  useEffect(() => {
+    clearToken()
+    const timer = window.setTimeout(() => {
+      void api.get<{
+        step: 'onboarding' | 'verification'
+        email: string
+        retryAfterSeconds?: number
+      }>('/auth/google/registration')
+        .then((registration) => {
+          setEmail(registration.email)
+          if (registration.step === 'onboarding') {
+            navigate('/business-onboarding', { replace: true })
+          }
+          setResendSeconds(registration.retryAfterSeconds ?? 0)
+          window.history.replaceState({}, '', window.location.pathname)
+        })
+        .catch((err) => setError(err instanceof Error
+          ? err.message
+          : 'Google email verification could not be loaded. Start again with Google.'))
+        .finally(() => setLoading(false))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [navigate])
+
+  useEffect(() => {
+    if (resendSeconds === 0) return
+    const timer = window.setTimeout(() => setResendSeconds((seconds) => Math.max(0, seconds - 1)), 1000)
+    return () => window.clearTimeout(timer)
+  }, [resendSeconds])
+
+  async function verifyCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError(null)
+    setBusy(true)
+    try {
+      const result = await api.post<{ token: string; business: { name: string } }>('/auth/google/verify-email', { code })
+      setToken(result.token)
+      toast('success', `Email verified. Welcome to ${result.business.name}.`)
+      navigate('/app', { replace: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The verification code could not be checked.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendCode() {
+    setError(null)
+    setBusy(true)
+    try {
+      const result = await api.post<{ message: string }>('/auth/google/resend-email-otp')
+      setDeliveryFailed(false)
+      setResendSeconds(60)
+      toast('success', result.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend the verification code.')
+      if (err instanceof ApiError && err.code === 'EMAIL_OTP_RATE_LIMITED') {
+        setResendSeconds(err.retryAfterSeconds ?? 60)
+      } else if (err instanceof ApiError && err.code === 'EMAIL_OTP_DELIVERY_FAILED') {
+        setDeliveryFailed(true)
+        setResendSeconds(err.retryAfterSeconds ?? 60)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-[100svh] items-center justify-center bg-[#f6faf8] px-4 py-10">
+      <main className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
+        <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+          <Mail size={22} />
+        </div>
+        <h1 className="text-2xl font-bold text-slate-900">Verify your email</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          {loading
+            ? 'Loading your Google registration…'
+            : <>Enter the six-digit code sent to <strong className="break-all">{email}</strong>. The code expires in 10 minutes. Do not share it with anyone.</>}
+        </p>
+        {deliveryFailed && (
+          <div role="alert" className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your business details are saved, but the verification email could not be delivered. You are not signed in; request a new code when the cooldown ends.
+          </div>
+        )}
+        {error && <div role="alert" className="mt-5 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
+        <form onSubmit={verifyCode} className="mt-6 space-y-4">
+          <Field label="Six-digit verification code">
+            <Input
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="!h-14 text-center text-2xl font-semibold tracking-[0.65em]"
+            />
+          </Field>
+          <Button type="submit" disabled={loading || busy || code.length !== 6 || !email} className="h-12 w-full !rounded-xl !bg-emerald-700 !text-white">
+            {busy ? <><Loader2 size={17} className="animate-spin" /> Checking code…</> : <>Verify and continue <ArrowRight size={17} /></>}
+          </Button>
+        </form>
+        <Button
+          type="button"
+          variant="secondary"
+          className="mt-3 h-12 w-full !rounded-xl"
+          disabled={loading || busy || resendSeconds > 0 || !email}
+          onClick={resendCode}
+        >
+          {resendSeconds > 0
+            ? `Resend available in 0:${String(resendSeconds).padStart(2, '0')}`
+            : 'Resend verification code'}
+        </Button>
+        <Link to="/signin" className="mt-5 block text-center text-sm font-medium text-emerald-800 underline-offset-4 hover:underline">
+          Return to sign in
+        </Link>
       </main>
     </div>
   )

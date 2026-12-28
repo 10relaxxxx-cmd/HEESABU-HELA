@@ -91,6 +91,32 @@ test('mocked MariaDB API applies role restrictions before mutating data', async 
   assert.equal(database.state.queries.length, 0)
 })
 
+test('public homepage stats exclude a Google onboarding business until it has a session', async (t) => {
+  const database = fakeDatabase({
+    select: async (sql) => {
+      if (sql.includes('FROM sales') && sql.includes('LIMIT 1')) return []
+      if (sql.includes('SUM(total)')) return [{ s: 0 }]
+      return [{ c: 0 }]
+    },
+  })
+  const server = await startBusinessApi(database)
+  t.after(server.close)
+
+  const response = await request(server.base, '/api/stats')
+
+  assert.equal(response.status, 200)
+  assert.equal(response.body.businesses, 0)
+  assert.equal(response.body.branches, 0)
+  assert.ok(database.state.queries.some(({ sql }) =>
+    sql.includes('COUNT(DISTINCT business_id) AS c FROM sessions')
+  ))
+  for (const { sql } of database.state.queries.filter(({ sql }) =>
+    /FROM (products|branches|sales)/.test(sql)
+  )) {
+    assert.match(sql, /business_id IN\s*\(SELECT DISTINCT business_id FROM sessions/)
+  }
+})
+
 test('mocked MariaDB API rolls back checkout when a product is outside the business', async (t) => {
   const database = fakeDatabase()
   const server = await startBusinessApi(database)

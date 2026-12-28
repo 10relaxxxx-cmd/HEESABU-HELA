@@ -186,7 +186,7 @@ Preserve HESABU HELA branding and the approved plan prices: **Mwananchi Starter 
 
 Also preserve and validate:
 
-- 30-day trials and restrictions after expiry.
+- 7-day trials and restrictions after expiry.
 - Roles, business membership, invitations, and multi-branch workflows.
 - Branch stock, inventory transfers, and branch reports.
 - Sales, receipts, customer credit, and customer payments.

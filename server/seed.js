@@ -3,6 +3,7 @@
 // This is development seed data only; production deployments start empty.
 
 import { db, getBusiness } from './db.js'
+import { TRIAL_DURATION_MS } from './subscription-policy.js'
 
 export function seedIfEmpty() {
   // Demo seeding is development-only. Production never seeds demo data
@@ -35,7 +36,7 @@ export function seedIfEmpty() {
        ORDER BY CASE WHEN name = 'Mwananchi Business' THEN 0 ELSE 1 END, sort_order, id
        LIMIT 1`
     ).get()
-    const trialEnds = new Date(Date.now() + 30 * 86400000).toISOString() // exactly 30 days
+    const trialEnds = new Date(Date.now() + TRIAL_DURATION_MS).toISOString()
     db.prepare('INSERT INTO subscriptions (business_id, plan_id, status, trial_ends_at, current_period_start, current_period_end) VALUES (?, ?, ?, ?, ?, ?)')
       .run(bid, plan.id, 'trial', trialEnds, new Date().toISOString(), trialEnds)
 

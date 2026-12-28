@@ -7,8 +7,10 @@ import {
 } from 'lucide-react'
 import { useAppStore, isRestricted, daysLeft, subscriptionRestrictionMessage } from '@/store/appStore'
 import { useAuth } from '@/hooks/useAuth'
+import { AssistantWidget } from '@/components/AssistantWidget'
 import { clearToken } from '@/lib/auth'
 import { api } from '@/lib/api'
+import { useHoverDismiss } from '@/hooks/useHoverDismiss'
 import type { AppNotification } from '@/lib/types'
 
 const NAV_SECTIONS = [
@@ -62,14 +64,29 @@ export function AppLayout() {
   useAuth()
   const { business, membership, profile, branches, activeBranchId, setActiveBranchId, subscription, restrictionReason, plan, loading } = useAppStore()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const sidebarTriggerRef = useRef<HTMLButtonElement>(null)
   const [notifs, setNotifs] = useState<AppNotification[]>([])
-  const [showNotifs, setShowNotifs] = useState(false)
-  const notificationsRef = useRef<HTMLDivElement>(null)
-  const [showProfile, setShowProfile] = useState(false)
+  const [activeHeaderPopover, setActiveHeaderPopover] = useState<{
+    name: 'notifications' | 'profile'
+    pathname: string
+  } | null>(null)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const navigate = useNavigate()
   const location = useLocation()
+  const activePopoverName = activeHeaderPopover?.pathname === location.pathname ? activeHeaderPopover.name : null
+  const notificationsOpen = activePopoverName === 'notifications'
+  const profileOpen = activePopoverName === 'profile'
+  const notificationsMenu = useHoverDismiss(notificationsOpen, (open) => {
+    setActiveHeaderPopover((active) => open
+      ? { name: 'notifications', pathname: location.pathname }
+      : active?.name === 'notifications' ? null : active)
+  })
+  const profileMenu = useHoverDismiss(profileOpen, (open) => {
+    setActiveHeaderPopover((active) => open
+      ? { name: 'profile', pathname: location.pathname }
+      : active?.name === 'profile' ? null : active)
+  })
 
   const role = membership?.role ?? 'cashier'
   const restricted = Boolean(business) && (isRestricted(subscription) || restrictionReason !== null)
@@ -83,22 +100,16 @@ export function AppLayout() {
   }, [business])
 
   useEffect(() => {
-    if (!showNotifs) return
-    function closeOnOutsideClick(event: PointerEvent) {
-      if (event.target instanceof Node && !notificationsRef.current?.contains(event.target)) {
-        setShowNotifs(false)
-      }
+    if (!sidebarOpen) return
+    function closeSidebarOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setSidebarOpen(false)
+      sidebarTriggerRef.current?.focus()
     }
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setShowNotifs(false)
-    }
-    document.addEventListener('pointerdown', closeOnOutsideClick)
-    document.addEventListener('keydown', closeOnEscape)
-    return () => {
-      document.removeEventListener('pointerdown', closeOnOutsideClick)
-      document.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [showNotifs])
+    document.addEventListener('keydown', closeSidebarOnEscape)
+    return () => document.removeEventListener('keydown', closeSidebarOnEscape)
+  }, [sidebarOpen])
 
   if (!loading && business?.name === 'Google Business (Onboarding)') {
     return <Navigate to="/business-onboarding" replace />
@@ -118,7 +129,7 @@ export function AppLayout() {
   return (
     <div className="min-h-[100dvh] flex bg-[#f6f7f8]">
       {/* Sidebar */}
-      <aside className={`fixed inset-y-0 left-0 z-40 w-[260px] bg-sidebar text-white flex flex-col transform transition-transform duration-200 lg:translate-x-0 lg:static ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside id="app-sidebar" className={`fixed inset-y-0 left-0 z-40 w-[260px] bg-sidebar text-white flex flex-col transform transition-transform duration-200 lg:translate-x-0 lg:static ${sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible lg:visible'}`}>
         <div className="flex items-center gap-3 px-5 h-[68px] border-b border-white/10 shrink-0">
           <div className="h-10 rounded-xl bg-white flex items-center justify-center shadow-lift px-2 overflow-hidden shrink-0">
             <img src="/logo-icon.png" alt="HESABU HELA" className="h-9 w-auto" />
@@ -127,7 +138,7 @@ export function AppLayout() {
             <p className="font-bold text-white leading-tight tracking-tight text-[16px]">HESABU <span className="text-brand-400">HELA</span></p>
             <p className="text-[11px] text-white/50 leading-tight">Sell • Track • Grow</p>
           </div>
-          <button className="ml-auto flex h-11 w-11 items-center justify-center text-white/70 hover:text-white lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
+          <button className="ml-auto flex h-11 w-11 items-center justify-center text-white/70 hover:text-white lg:hidden" onClick={() => { setSidebarOpen(false); sidebarTriggerRef.current?.focus() }} aria-label="Close menu">
             <X size={20} />
           </button>
         </div>
@@ -204,12 +215,12 @@ export function AppLayout() {
         </div>
       </aside>
 
-      {sidebarOpen && <div className="fixed inset-0 bg-ink-950/50 z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
+      {sidebarOpen && <div className="fixed inset-0 bg-ink-950/50 z-30 lg:hidden" onClick={() => { setSidebarOpen(false); sidebarTriggerRef.current?.focus() }} />}
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="h-[68px] bg-white/85 backdrop-blur border-b border-border flex items-center gap-3 px-4 sm:px-6 sticky top-0 z-20">
-          <button className="lg:hidden flex h-11 w-11 shrink-0 items-center justify-center -ml-2 text-ink-600" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+          <button ref={sidebarTriggerRef} className="lg:hidden flex h-11 w-11 shrink-0 items-center justify-center -ml-2 text-ink-600" onClick={() => setSidebarOpen(true)} aria-label="Open menu" aria-controls="app-sidebar" aria-expanded={sidebarOpen}>
             <Menu size={22} />
           </button>
 
@@ -245,28 +256,38 @@ export function AppLayout() {
             <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-ink-400 bg-white border border-ink-200 rounded px-1.5 py-0.5">↵</kbd>
           </div>
 
-          <div className="relative" ref={notificationsRef}>
+          <div
+            className="relative"
+            ref={notificationsMenu.rootRef}
+            onPointerEnter={notificationsMenu.onPointerEnter}
+            onPointerLeave={notificationsMenu.onPointerLeave}
+            onBlur={notificationsMenu.onBlur}
+            onKeyDown={notificationsMenu.onKeyDown}
+          >
             <button
+              ref={notificationsMenu.triggerRef}
               type="button"
-              onClick={() => { setShowNotifs((v) => !v); setShowProfile(false) }}
+              onClick={() => setActiveHeaderPopover(activePopoverName === 'notifications'
+                ? null
+                : { name: 'notifications', pathname: location.pathname })}
               className="relative flex h-11 w-11 items-center justify-center rounded-lg hover:bg-ink-100 transition"
               aria-label="Notifications"
               aria-haspopup="dialog"
-              aria-expanded={showNotifs}
+              aria-expanded={notificationsOpen}
               aria-controls="notification-panel"
             >
               <Bell size={19} className="text-ink-600" />
               {unread > 0 && <span className="absolute top-1.5 right-1.5 min-w-4 h-4 px-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">{unread}</span>}
             </button>
-            {showNotifs && (
-              <div id="notification-panel" role="dialog" aria-label="Notifications" className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] bg-white border border-border rounded-2xl shadow-pop z-50 overflow-hidden animate-pop-in">
+            {notificationsOpen && (
+              <div id="notification-panel" role="dialog" aria-label="Notifications" tabIndex={-1} className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] bg-white border border-border rounded-2xl shadow-pop z-50 overflow-hidden animate-pop-in">
                 <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
                   <p className="font-semibold text-sm text-ink-900">Notifications</p>
                   <div className="flex items-center gap-3">
                     <button onClick={markAllRead} className="text-xs font-medium text-brand-600 hover:underline">Mark all read</button>
                     <button
                       type="button"
-                      onClick={() => setShowNotifs(false)}
+                      onClick={notificationsMenu.closeAndFocus}
                       className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100 hover:text-ink-900"
                       aria-label="Close notifications"
                     >
@@ -288,24 +309,42 @@ export function AppLayout() {
             )}
           </div>
 
-          <div className="relative">
-            <button onClick={() => { setShowProfile((v) => !v); setShowNotifs(false) }} aria-haspopup="menu" aria-expanded={showProfile} className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-ink-100 transition">
+          <div
+            className="relative"
+            ref={profileMenu.rootRef}
+            onPointerEnter={profileMenu.onPointerEnter}
+            onPointerLeave={profileMenu.onPointerLeave}
+            onBlur={profileMenu.onBlur}
+            onKeyDown={profileMenu.onKeyDown}
+          >
+            <button
+              ref={profileMenu.triggerRef}
+              onClick={() => setActiveHeaderPopover(activePopoverName === 'profile'
+                ? null
+                : { name: 'profile', pathname: location.pathname })}
+              aria-haspopup="menu"
+              aria-expanded={profileOpen}
+              aria-controls="profile-menu"
+              aria-label={`Account menu for ${profile?.full_name ?? 'user'}`}
+              className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-ink-100 transition"
+            >
               <div className="w-9 h-9 rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-white flex items-center justify-center text-sm font-bold ring-2 ring-brand-100">
                 {(profile?.full_name ?? 'U').charAt(0).toUpperCase()}
               </div>
               <span className="hidden sm:block text-sm font-semibold text-ink-900 max-w-32 truncate">{profile?.full_name}</span>
             </button>
-            {showProfile && (
-              <div className="absolute right-0 mt-2 w-60 bg-white border border-border rounded-2xl shadow-pop z-50 py-1.5 animate-pop-in">
-                <div className="px-4 py-3 border-b border-border">
+            {profileOpen && (
+              <div id="profile-menu" role="menu" aria-label="Account options" className="absolute right-0 mt-2 w-60 bg-white border border-border rounded-2xl shadow-pop z-50 py-1.5 animate-pop-in">
+                <div role="group" aria-label="Signed-in account" className="px-4 py-3 border-b border-border">
                   <p className="text-sm font-semibold text-ink-900">{profile?.full_name}</p>
                   <p className="text-xs text-ink-500 truncate">{profile?.email}</p>
                   <p className="text-xs text-brand-600 font-medium capitalize mt-1">{role.replace('_', ' ')}</p>
                 </div>
-                <button className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => navigate('/app/settings')}>Settings</button>
-                <button className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => navigate('/app/subscription')}>Subscription & billing</button>
+                <button role="menuitem" className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => { setActiveHeaderPopover(null); navigate('/app/settings') }}>Settings</button>
+                <button role="menuitem" className="w-full text-left px-4 py-2 text-sm text-ink-700 hover:bg-ink-50" onClick={() => { setActiveHeaderPopover(null); navigate('/app/subscription') }}>Subscription & billing</button>
                 {logoutError && <p className="px-4 py-2 text-xs text-red-600">{logoutError}</p>}
                 <button
+                  role="menuitem"
                   className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 border-t border-border mt-1"
                   onClick={async () => {
                     setLogoutError(null)
@@ -338,6 +377,7 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
+      {!restricted && ['owner', 'admin', 'manager', 'inventory_manager'].includes(role) && <AssistantWidget />}
     </div>
   )
 }

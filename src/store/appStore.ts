@@ -77,7 +77,7 @@ export function daysLeft(sub: Subscription | null): number | null {
 export function subscriptionRestrictionMessage(reason: string | null): string {
   switch (reason) {
     case 'TRIAL_EXPIRED':
-      return 'Your 30-day trial has expired. Choose a plan to restore access.'
+      return 'Your 7-day trial has expired. Choose a plan to restore access.'
     case 'PAYMENT_OVERDUE':
       return 'Your subscription payment is overdue. Renew to restore access.'
     case 'SUBSCRIPTION_CANCELLED':

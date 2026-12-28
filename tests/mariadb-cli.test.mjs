@@ -93,7 +93,7 @@ test('production target verification checks selected database and MariaDB patch 
   )
 })
 
-test('production migration verifies target, pins migrations 001 through 007, and closes the pool', async () => {
+test('production migration verifies target, pins migrations 001 through 008, and closes the pool', async () => {
   let closed = 0
   let receivedOptions
   const pool = {
@@ -108,11 +108,11 @@ test('production migration verifies target, pins migrations 001 through 007, and
       assert.equal(actualPool, pool)
       receivedOptions = options
       await options.verifyTarget(identityConnection())
-      return [1, 2, 3, 4, 5, 6, 7]
+      return [1, 2, 3, 4, 5, 6, 7, 8]
     },
   })
 
-  assert.deepEqual(applied, [1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(applied, [1, 2, 3, 4, 5, 6, 7, 8])
   assert.deepEqual(receivedOptions.expectedMigrations, PRODUCTION_MARIADB_MIGRATIONS)
   assert.ok(receivedOptions.expectedTables.includes('businesses'))
   assert.equal(closed, 1)
