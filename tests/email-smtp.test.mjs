@@ -130,3 +130,30 @@ test('SMTP delivery is explicitly unavailable when no SMTP settings are configur
   assert.equal(await mailer.send({ to: 'owner@example.test', subject: 'Test' }), 'not_configured')
   assert.equal(transportCreated, false)
 })
+
+test('Resend SMTP accepts its fixed username while requiring a verified-domain sender format and TLS', async () => {
+  const env = smtpEnv({
+    SMTP_HOST: 'smtp.resend.com',
+    SMTP_USER: 'resend',
+    SMTP_PASS: 'test-only-api-key',
+    SMTP_FROM: 'notifications@mail.helatrak.co.ke',
+  })
+  let transportOptions
+  let mailOptions
+  const mailer = createSmtpMailer({
+    env,
+    createTransport(options) {
+      transportOptions = options
+      return { async sendMail(message) { mailOptions = message }, close() {} }
+    },
+  })
+  assert.equal(transportOptions.host, 'smtp.resend.com')
+  assert.equal(transportOptions.auth.user, 'resend')
+  assert.equal(transportOptions.secure, true)
+  assert.equal(await mailer.send({ to: 'owner@example.test', ...createOtpEmail('004271') }), 'sent')
+  assert.equal(mailOptions.from.address, 'notifications@mail.helatrak.co.ke')
+  assert.throws(() => getSmtpConfig({ ...env, SMTP_USER: 'wrong' }), /Resend SMTP/)
+  assert.throws(() => getSmtpConfig({ ...env, SMTP_PORT: '587', SMTP_SECURE: 'false' }), /Resend SMTP/)
+  assert.throws(() => getSmtpConfig({ ...env, SMTP_FROM: 'not-an-email' }), /SMTP_FROM/)
+  assert.throws(() => getSmtpConfig({ ...env, SMTP_HOST: 'mail.example.com' }), /SMTP_USER/)
+})
