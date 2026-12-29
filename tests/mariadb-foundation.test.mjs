@@ -97,8 +97,8 @@ test('MariaDB startup fails closed when the configured database is unavailable',
         DB_PATH: dbPath,
         MYSQL_HOST: 'localhost',
         MYSQL_PORT: '1',
-        MYSQL_DATABASE: 'silverbo_hesabuhela',
-        MYSQL_USER: 'silverbo_hesabuhela',
+        MYSQL_DATABASE: 'silverbo_helatrak',
+        MYSQL_USER: 'silverbo_helatrak',
         MYSQL_PASSWORD: secret,
         MYSQL_SSL: 'false',
       },
@@ -168,6 +168,10 @@ test('MariaDB configuration rejects missing credentials and invalid ports or SSL
   assert.throws(
     () => getMariaDbConfig(validMariaDbEnv({ MYSQL_SSL: 'sometimes' })),
     /MYSQL_SSL must be "true" or "false"/
+  )
+  assert.throws(
+    () => getMariaDbConfig(validMariaDbEnv({ MYSQL_DATABASE: 'silverbo_hesabuhela' })),
+    /legacy HELATRAK database is not an allowed/
   )
   assert.throws(
     () => getMariaDbConfig(validMariaDbEnv({ MYSQL_DATABASE: 'silverbo_vickadmin' })),
