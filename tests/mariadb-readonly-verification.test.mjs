@@ -12,17 +12,17 @@ function validEnv(overrides = {}) {
     DB_PROVIDER: 'mariadb',
     MYSQL_HOST: 'localhost',
     MYSQL_PORT: '3306',
-    MYSQL_DATABASE: 'silverbo_hesabuhela',
-    MYSQL_USER: 'silverbo_hesabuhela',
+    MYSQL_DATABASE: 'silverbo_helatrak',
+    MYSQL_USER: 'silverbo_helatrak',
     MYSQL_PASSWORD: 'local-test-password',
     ...overrides,
   }
 }
 
 function mockPool({
-  serverVersion = '10.11.19-MariaDB-cll-lve',
-  database = 'silverbo_hesabuhela',
-  currentUser = 'silverbo_hesabuhela@localhost',
+  serverVersion = '10.11.20-MariaDB-cll-lve',
+  database = 'silverbo_helatrak',
+  currentUser = 'silverbo_helatrak@localhost',
   tables = [],
   queryError,
 } = {}) {
@@ -35,7 +35,7 @@ function mockPool({
       if (sql.startsWith('SELECT DATABASE()')) return [[{ database_name: database }], []]
       if (sql.startsWith('SELECT CURRENT_USER()')) return [[{ current_user: currentUser }], []]
       if (sql === 'SHOW TABLES') {
-        return [tables.map((table) => ({ Tables_in_silverbo_hesabuhela: table })), []]
+        return [tables.map((table) => ({ Tables_in_silverbo_helatrak: table })), []]
       }
       throw new Error('Unexpected SQL statement')
     },
@@ -124,9 +124,9 @@ test('read-only verification runs only the four approved queries and closes reso
     'SHOW TABLES',
   ])
   assert.deepEqual(result, {
-    serverVersion: '10.11.19-MariaDB-cll-lve',
-    database: 'silverbo_hesabuhela',
-    currentUser: 'silverbo_hesabuhela@localhost',
+    serverVersion: '10.11.20-MariaDB-cll-lve',
+    database: 'silverbo_helatrak',
+    currentUser: 'silverbo_helatrak@localhost',
     tableCount: 2,
     tables: ['users', 'businesses'],
   })
@@ -136,8 +136,9 @@ test('read-only verification runs only the four approved queries and closes reso
 
 test('read-only verification rejects unexpected identities and still closes the pool', async () => {
   const cases = [
+    [{ database: 'silverbo_hesabuhela' }, /does not match the approved HostPinnacle database/],
     [{ database: 'other_database' }, /does not match the approved HostPinnacle database/],
-    [{ serverVersion: '10.11.20-MariaDB' }, /not MariaDB 10\.11\.19/],
+    [{ serverVersion: '10.11.19-MariaDB' }, /not MariaDB 10\.11\.20/],
     [{ currentUser: 'unapproved_user@localhost' }, /does not match the approved application user/],
   ]
 
