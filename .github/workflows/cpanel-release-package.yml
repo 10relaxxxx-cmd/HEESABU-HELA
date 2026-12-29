@@ -1,0 +1,38 @@
+name: HELATRAK cPanel release package
+on:
+  push:
+    branches: [deploy/helatrak-release-package]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Run desktop and mobile browser tests
+        run: node --test tests/*.browser.test.mjs
+      - name: Package only runtime files
+        run: |
+          mkdir -p release
+          cp -R server dist release/
+          cp package.json package-lock.json release/
+          printf '%s\n' "$GITHUB_SHA" > release/RELEASE_COMMIT.txt
+          cd release
+          zip -qr ../helatrak-cpanel.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helatrak-cpanel
+          path: helatrak-cpanel.zip
+          retention-days: 7
+          if-no-files-found: error
