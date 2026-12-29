@@ -157,3 +157,30 @@ test('Resend SMTP accepts its fixed username while requiring a verified-domain s
   assert.throws(() => getSmtpConfig({ ...env, SMTP_FROM: 'not-an-email' }), /SMTP_FROM/)
   assert.throws(() => getSmtpConfig({ ...env, SMTP_HOST: 'mail.example.com' }), /SMTP_USER/)
 })
+
+test('Resend HTTPS mode sends only to the fixed API and retains OTP email content', async () => {
+  let request
+  const mailer = createSmtpMailer({
+    env: smtpEnv({ SMTP_HOST: 'smtp.resend.com', SMTP_USER: 'resend', SMTP_PASS: 'test-only-key', SMTP_FROM: 'notifications@mail.helatrak.co.ke', EMAIL_TRANSPORT: 'resend-api' }),
+    createTransport() { throw new Error('SMTP must not be used') },
+    async fetchImpl(url, options) { request = { url, options }; return { ok: true, async json() { return { id: 'test-id' } } } },
+  })
+  assert.equal(await mailer.send({ to: 'owner@example.test', ...createOtpEmail('004271') }), 'sent')
+  assert.equal(request.url, 'https://api.resend.com/emails')
+  assert.equal(request.options.redirect, 'error')
+  assert.equal(request.options.headers.Authorization, 'Bearer test-only-key')
+  assert.deepEqual(JSON.parse(request.options.body).to, ['owner@example.test'])
+  assert.match(JSON.parse(request.options.body).text, /004271/)
+})
+
+test('Resend HTTPS failures fail closed without logging secrets or recipient data', async () => {
+  const env = smtpEnv({ SMTP_HOST: 'smtp.resend.com', SMTP_USER: 'resend', EMAIL_TRANSPORT: 'resend-api' })
+  for (const fetchImpl of [async () => ({ ok: false, status: 403 }), async () => ({ ok: true, async json() { return {} } }), async () => { throw new Error('private OTP and password') }]) {
+    const logged = []
+    const mailer = createSmtpMailer({ env, fetchImpl, logger: { error: m => logged.push(m) } })
+    assert.equal(await mailer.send({ to: 'owner@example.test', ...createOtpEmail('004271') }), 'failed')
+    assert.equal(logged.length, 1)
+    assert.doesNotMatch(logged[0], /004271|password|owner@example/)
+  }
+  assert.throws(() => createSmtpMailer({ env: smtpEnv({ EMAIL_TRANSPORT: 'resend-api' }) }), /Resend HTTPS delivery requires/)
+})
