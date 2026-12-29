@@ -15,7 +15,7 @@ export const PRODUCTION_MARIADB_MIGRATIONS = Object.freeze([
   Object.freeze({
     version: 2,
     name: 'tenant_integrity',
-    checksum: '0b5f99b5cefc34bbd4e2ba77421f99767538840a420fc8f8c7347ae3f54aca02',
+    checksum: '2cd115f20d9413173fe707c489f336fff663719d51b6227fadd46b97497ed4d1',
   }),
   Object.freeze({
     version: 3,
