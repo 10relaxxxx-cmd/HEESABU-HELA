@@ -29,7 +29,8 @@ function identityConnection(overrides = {}) {
     async query() {
       return [[{
         database_name: PRODUCTION_MARIADB_DATABASE,
-        server_version: '10.11.19-MariaDB',
+        server_version: '10.11.20-MariaDB-cll-lve',
+        current_user: `${PRODUCTION_MARIADB_DATABASE}@localhost`,
         ...overrides,
       }], []]
     },
@@ -77,9 +78,12 @@ test('production target verification checks selected database and MariaDB patch 
     /does not match the approved production database/
   )
   await assert.rejects(
-    verifyProductionMariaDbTarget(identityConnection({ server_version: '10.11.20-MariaDB' })),
-    /not MariaDB 10.11.19/
+    verifyProductionMariaDbTarget(identityConnection({ server_version: '10.11.19-MariaDB' })),
+    /not MariaDB 10.11.20/
   )
+
+  await assert.rejects(verifyProductionMariaDbTarget(identityConnection({ database_name: 'silverbo_hesabuhela' })), /does not match the approved production database/)
+  await assert.rejects(verifyProductionMariaDbTarget(identityConnection({ current_user: 'wrong_user@localhost' })), /does not match the approved application user/)
 
   const failingConnection = {
     async query() {
