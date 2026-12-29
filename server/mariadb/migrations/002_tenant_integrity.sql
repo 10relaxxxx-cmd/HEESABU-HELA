@@ -228,13 +228,18 @@ ALTER TABLE branch_stock
     FOREIGN KEY (business_id, product_id)
     REFERENCES products (business_id, id) ON DELETE CASCADE;
 
+DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_insert;
+DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_update;
+
 ALTER TABLE payment_transactions
   DROP INDEX IF EXISTS payment_transactions_checkout_request_uq,
   DROP INDEX IF EXISTS payment_transactions_merchant_request_uq,
   DROP INDEX IF EXISTS payment_transactions_mpesa_receipt_uq,
   DROP COLUMN IF EXISTS mpesa_checkout_request_id_normalized,
   DROP COLUMN IF EXISTS mpesa_merchant_request_id_normalized,
-  DROP COLUMN IF EXISTS mpesa_receipt_number_normalized,
+  DROP COLUMN IF EXISTS mpesa_receipt_number_normalized;
+
+ALTER TABLE payment_transactions
   ADD COLUMN IF NOT EXISTS mpesa_checkout_request_id_normalized VARCHAR(512) NULL,
   ADD COLUMN IF NOT EXISTS mpesa_merchant_request_id_normalized VARCHAR(512) NULL,
   ADD COLUMN IF NOT EXISTS mpesa_receipt_number_normalized VARCHAR(512) NULL;
@@ -244,7 +249,6 @@ SET mpesa_checkout_request_id_normalized = mpesa_checkout_request_id,
     mpesa_merchant_request_id_normalized = mpesa_merchant_request_id,
     mpesa_receipt_number_normalized = mpesa_receipt_number;
 
-DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_insert;
 CREATE TRIGGER trg_mig002_payment_identifiers_insert
 BEFORE INSERT ON payment_transactions
 FOR EACH ROW
@@ -252,7 +256,6 @@ SET NEW.mpesa_checkout_request_id_normalized = NEW.mpesa_checkout_request_id,
     NEW.mpesa_merchant_request_id_normalized = NEW.mpesa_merchant_request_id,
     NEW.mpesa_receipt_number_normalized = NEW.mpesa_receipt_number;
 
-DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_update;
 CREATE TRIGGER trg_mig002_payment_identifiers_update
 BEFORE UPDATE ON payment_transactions
 FOR EACH ROW

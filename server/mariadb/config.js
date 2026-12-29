@@ -12,6 +12,9 @@ export function getMariaDbConfig(env = process.env) {
   if (database.toLowerCase() === 'silverbo_vickadmin') {
     throw new Error('The portfolio database is not an allowed MariaDB target')
   }
+  if (database.toLowerCase() === 'silverbo_hesabuhela') {
+    throw new Error('The legacy HELATRAK database is not an allowed MariaDB target')
+  }
   const user = requiredValue(env, 'MYSQL_USER')
   const password = requiredValue(env, 'MYSQL_PASSWORD')
 
@@ -24,7 +27,7 @@ export function getMariaDbConfig(env = process.env) {
     throw new Error('MYSQL_PORT must be an integer between 1 and 65535')
   }
   if (String(env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
-    if (database !== 'silverbo_hesabuhela' || user !== 'silverbo_hesabuhela') {
+    if (database !== 'silverbo_helatrak' || user !== 'silverbo_helatrak') {
       throw new Error('Production MariaDB configuration must use the approved database and application user')
     }
     if (host !== 'localhost' || port !== 3306) {

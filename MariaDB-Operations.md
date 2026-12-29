@@ -8,15 +8,12 @@ connectivity is unavailable. Express authentication, sessions, all converted
 business API routes, and support-ticket persistence use MariaDB when
 `DB_PROVIDER=mariadb`; unknown or unconverted API paths fail closed.
 
-The owner reports that HostPinnacle provides
-`10.11.19-MariaDB-cll-lve` and that `silverbo_hesabuhela` is empty. This
-environment was not independently connected to or queried here. No HostPinnacle
-connection, migration, production deployment, or DNS change was performed.
+HostPinnacle phpMyAdmin reported `10.11.20-MariaDB-cll-lve`; cPanel confirmed creation of the fresh `silverbo_helatrak` database and a dedicated same-named user with scoped grants. The existing `silverbo_hesabuhela` and `silverbo_vickadmin` databases are preserved and prohibited as migration targets. The application connection, actual migrations and production deployment remain unverified.
 Local tests use mocked database interfaces and do not establish MariaDB engine
 compatibility. Earlier claims that an initial schema was tested on a disposable
 engine were unsupported by the available evidence and are withdrawn. Do not run
 production migrations until the complete migration set has passed isolated
-MariaDB 10.11.19 tests and the owner separately approves initialization.
+MariaDB 10.11.20 tests and the owner separately approves initialization.
 
 Production MariaDB registration now requires email OTP verification through
 the configured SMTP mailbox. Google OAuth uses a verified Google identity
@@ -37,7 +34,7 @@ SQLite-development-only; fresh MariaDB registration uses plans from migration
 - Local development/recovery: persistent SQLite database and SQLite-managed
   WAL/SHM state.
 - Intended production provider: HostPinnacle MariaDB
-  `silverbo_hesabuhela`, selected by `DB_PROVIDER=mariadb`.
+  `silverbo_helatrak`, selected by `DB_PROVIDER=mariadb`.
 - The frontend uses relative `/api` requests. Point the application URL at Express; no build-time API URL is required.
 
 ## Runtime and hosting requirements
@@ -72,8 +69,8 @@ SQLite-development-only; fresh MariaDB registration uses plans from migration
 ## Guarded cPanel Terminal migration command
 
 **Do not run this command from this workstation.** The CLI is pinned through
-migration 007, but the complete migration set has not passed disposable
-MariaDB 10.11.19 engine tests. Do not run the command until isolated engine
+migration 008, but the complete migration set has not passed disposable
+MariaDB 10.11.20 engine tests. Do not run the command until isolated engine
 tests pass, the owner approves initialization, a verified backup and grants
 are confirmed, and a reviewed release includes all migrations.
 The command is schema-only; it does not import SQLite data or activate
@@ -84,7 +81,7 @@ the Windows development machine. `MYSQL_HOST=localhost` means the machine
 where the command runs; from Windows it would point to Windows itself, not
 HostPinnacle.
 
-1. Change to the actual deployed application directory. The current CLI requires the complete pinned migration set 001–007:
+1. Change to the actual deployed application directory. The current CLI requires the complete pinned migration set 001–008:
 
    ```sh
    cd /home/<cpanel-user>/<application-directory>
@@ -97,8 +94,8 @@ HostPinnacle.
    ```sh
    export MYSQL_HOST=localhost
    export MYSQL_PORT=3306
-   export MYSQL_DATABASE=silverbo_hesabuhela
-   export MYSQL_USER=silverbo_hesabuhela
+   export MYSQL_DATABASE=silverbo_helatrak
+   export MYSQL_USER=silverbo_helatrak
    read -r -s -p 'MariaDB password: ' MYSQL_PASSWORD
    printf '\n'
    export MYSQL_PASSWORD
@@ -128,11 +125,11 @@ HostPinnacle.
    ```
 
 The CLI fails closed unless the flag is the only argument, the configured
-database and application user are exactly `silverbo_hesabuhela`, the host/port are exactly
-`localhost:3306`, the connected `DATABASE()` identity matches that name, and
-the server reports MariaDB 10.11.19. It verifies identity on the same
+database and application user are exactly `silverbo_helatrak`, the host/port are exactly
+`localhost:3306`, the connected `DATABASE()` and `CURRENT_USER()` identities match the approved database and user, and
+the server reports MariaDB 10.11.20. It verifies identity on the same
 connection that obtains the advisory lock and runs migrations. It accepts only
-the exact 001–007 migration file set; a future migration file makes this
+the exact 001–008 migration file set; a future migration file makes this
 command stop until reviewed and updated. The existing runner performs checksum
 checks and migration-2 preflights before recording or applying migration 002.
 The pool is closed after success or failure; errors set a failing exit status.
@@ -158,13 +155,13 @@ npm run db:verify:mariadb:readonly -- --confirm-hostpinnacle-readonly
 Run it only where the protected `NODE_ENV`, `DB_PROVIDER`, and `MYSQL_*`
 variables are available to the process. The verifier requires
 `NODE_ENV=production`, `DB_PROVIDER=mariadb`, `MYSQL_HOST=localhost`,
-`MYSQL_PORT=3306`, `MYSQL_DATABASE=silverbo_hesabuhela`,
-`MYSQL_USER=silverbo_hesabuhela`, and a configured `MYSQL_PASSWORD`. It rejects
+`MYSQL_PORT=3306`, `MYSQL_DATABASE=silverbo_helatrak`,
+`MYSQL_USER=silverbo_helatrak`, and a configured `MYSQL_PASSWORD`. It rejects
 other targets before opening a connection.
 
 The verifier uses the existing MariaDB pool and executes only
 `SELECT VERSION()`, `SELECT DATABASE()`, `SELECT CURRENT_USER()`, and
-`SHOW TABLES`. It confirms the MariaDB 10.11.19 version, database and
+`SHOW TABLES`. It confirms the MariaDB 10.11.20 version, database and
 authenticated user, then reports the table names and count. It does not import
 or invoke migration code, and closes the connection and pool on success or
 failure. It emits no credentials. It is not a substitute for, or an invocation
@@ -192,7 +189,7 @@ This table documents names and purposes, not values.
 | `SEED_DEMO` | Controls development demo data; do not enable demo seeding for production data. |
 | `MYSQL_HOST` | MariaDB server host for runtime and migration CLI; use hosting provider settings, not local Windows `localhost` unless running on-host. |
 | `MYSQL_PORT` | MariaDB TCP port; HostPinnacle target uses `3306`. |
-| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_hesabuhela` while the HostPinnacle compatibility identifier remains in use. |
+| `MYSQL_DATABASE` | MariaDB schema; production target must exactly match `silverbo_helatrak` while the HostPinnacle compatibility identifier remains in use. |
 | `MYSQL_USER` | MariaDB application account; use the dedicated target user. |
 | `MYSQL_PASSWORD` | Secret for the MariaDB account; provide only through protected hosting environment settings. |
 | `MYSQL_SSL` | MariaDB TLS selection; defaults to false. Verify host TLS and CA requirements before setting it true. |
@@ -300,7 +297,7 @@ No DNS, TLS, reverse-proxy, or host setting has been changed or tested here.
   MariaDB repository and retain tenant scoping.
 - Implement and test a standalone import/reconciliation CLI. The guarded
   schema migration CLI exists, but no record importer exists.
-- Test migrations 001–007 on disposable MariaDB 10.11, including preflight blocking,
+- Test migrations 001–008 on disposable MariaDB 10.11, including preflight blocking,
   restart after each DDL boundary, trigger behavior, same-tenant success,
   cross-tenant rejection, membership/session/support relationships, and nullable
   `SET NULL`/cascade semantics.

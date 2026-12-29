@@ -349,15 +349,6 @@ test('assistant API requires an authenticated catalog role and configured provid
     body: { message: 'show products', requestId: crypto.randomUUID() },
   })
 
-  test('session, membership, and subscription middleware remain ahead of MariaDB assistant routes', async () => {
-    const source = await readFile(new URL('../server/index.js', import.meta.url), 'utf8')
-    const membershipGate = source.indexOf('// Every non-public API call must carry a valid session')
-    const subscriptionGate = source.indexOf('if (!isApiRequest(req) || isSubscriptionRecoveryRoute(req)) return next()')
-    const mariaDbRoutes = source.indexOf('app.use(createMariaDbBusinessRouter({')
-    assert.ok(membershipGate >= 0 && subscriptionGate > membershipGate && mariaDbRoutes > subscriptionGate)
-    const subscriptionRecovery = source.slice(source.indexOf('function isSubscriptionRecoveryRoute'), subscriptionGate)
-    assert.doesNotMatch(subscriptionRecovery, /assistant/)
-  })
   assert.equal(forbidden.status, 403)
   assert.equal(denied.calls.length, 0)
 
@@ -613,29 +604,6 @@ test('failed audit writes roll back that row without leaving a successful produc
     plan: plan({ actions: [action('create_product', { name: 'Failed Item', costPrice: 2, sellingPrice: 3 })] }),
   })
 
-  test('a transaction commit failure rolls back every mutation and reports an error', async (t) => {
-    const database = makeDatabase()
-    const server = await startAssistantApi({
-      database,
-      plan: plan({ actions: [action('create_product', { name: 'Commit Failure', costPrice: 2, sellingPrice: 3 })] }),
-    })
-    t.after(server.close)
-    const proposal = await request(server.base, '/api/assistant/propose', {
-      body: { message: 'Create Commit Failure', requestId: crypto.randomUUID() },
-    })
-    database.state.failCommit = true
-    const response = await request(server.base, '/api/assistant/confirm', {
-      body: {
-        operationId: proposal.body.operationId,
-        confirmed: true,
-        actions: [confirmProduct(proposal.body.actions[0])],
-      },
-    })
-    assert.equal(response.status, 500)
-    assert.equal(database.state.products.length, 0)
-    assert.equal(database.state.audits.length, 0)
-    assert.equal(database.state.operations[0].status, 'pending')
-  })
   t.after(server.close)
   const proposal = await request(server.base, '/api/assistant/propose', {
     body: { message: 'Create Failed Item', requestId: crypto.randomUUID() },
@@ -658,56 +626,7 @@ test('assistant data remains tenant-scoped and foreign branches require clarific
     branches: [{ id: 2, business_id: 84, name: 'Other business', is_active: 1 }],
   })
 
-  test('multi-branch stock requests ask for a branch and reject foreign branch identifiers', async (t) => {
-    const database = makeDatabase({
-      products: [{ id: 1, business_id: 42, name: 'Oil', sku: 'OIL1', barcode: null, stock_quantity: 10, unit: 'carton', is_active: 1 }],
-      branches: [
-        { id: 10, business_id: 42, name: 'Nairobi', is_active: 1 },
-        { id: 11, business_id: 42, name: 'Kisumu', is_active: 1 },
-        { id: 12, business_id: 84, name: 'Foreign', is_active: 1 },
-      ],
-    })
-    const server = await startAssistantApi({
-      database,
-      plan: plan({ actions: [action('stock_change', {
-        productName: 'Oil', direction: 'add', quantity: 2,
-      })] }),
-    })
-    t.after(server.close)
-    const ambiguous = await request(server.base, '/api/assistant/propose', {
-      body: { message: 'Add two cartons of oil', requestId: crypto.randomUUID() },
-    })
-    assert.equal(ambiguous.body.kind, 'clarification')
-    assert.match(ambiguous.body.reply, /Choose the branch/)
 
-    server.setPlan(plan({ actions: [action('stock_change', {
-      productName: 'Oil', branchName: 'Foreign', direction: 'add', quantity: 2,
-    })] }))
-    const foreign = await request(server.base, '/api/assistant/propose', {
-      body: { message: 'Add stock to a foreign branch', requestId: crypto.randomUUID() },
-    })
-    assert.equal(foreign.body.kind, 'clarification')
-  })
-
-  test('stock proposals reject invalid quantities and oversized requests', async (t) => {
-    const server = await startAssistantApi({
-      database: makeDatabase({
-        products: [{ id: 1, business_id: 42, name: 'Rice', sku: 'R-1', barcode: null, stock_quantity: 4, unit: 'kg', is_active: 1 }],
-      }),
-      plan: plan({ actions: [action('stock_change', { productName: 'Rice', direction: 'add', quantity: -2 })] }),
-    })
-    t.after(server.close)
-    const invalidQuantity = await request(server.base, '/api/assistant/propose', {
-      body: { message: 'Add negative rice', requestId: crypto.randomUUID() },
-    })
-    assert.equal(invalidQuantity.body.kind, 'clarification')
-    assert.match(invalidQuantity.body.reply, /non-negative|greater than zero/)
-
-    const tooLong = await request(server.base, '/api/assistant/propose', {
-      body: { message: 'x'.repeat(4001), requestId: crypto.randomUUID() },
-    })
-    assert.equal(tooLong.status, 413)
-  })
   const server = await startAssistantApi({
     database,
     plan: plan({ actions: [action('stock_change', {
@@ -729,21 +648,6 @@ test('provider failures and timeouts are reported without exposing provider deta
     fetchImpl: async () => ({ ok: false, status: 500, async text() { return 'secret provider response' } }),
   })
 
-  test('assistant provider requests are rate limited per authenticated member', async (t) => {
-    const server = await startAssistantApi({
-      plan: plan({ kind: 'clarification', reply: 'Which product?', actions: [] }),
-    })
-    t.after(server.close)
-    const responses = []
-    for (let index = 0; index < 21; index += 1) {
-      responses.push(await request(server.base, '/api/assistant/propose', {
-        body: { message: `Question ${index}`, requestId: crypto.randomUUID() },
-      }))
-    }
-    assert.equal(responses.slice(0, 20).every((response) => response.status === 200), true)
-    assert.equal(responses[20].status, 429)
-    assert.equal(server.calls.length, 20)
-  })
   t.after(failed.close)
   const unavailable = await request(failed.base, '/api/assistant/propose', {
     body: { message: 'show inventory', requestId: crypto.randomUUID() },
@@ -841,4 +745,105 @@ test('recognized financial question bypasses provider and uses session business 
   assert.equal(reads.length,1)
   assert.equal(server.calls.length,0)
   assert.equal(database.state.operations.length,0)
+})
+
+test('session, membership, and subscription middleware remain ahead of MariaDB assistant routes', async () => {
+  const source = await readFile(new URL('../server/index.js', import.meta.url), 'utf8')
+  const membershipGate = source.indexOf('// Every non-public API call must carry a valid session')
+  const subscriptionGate = source.indexOf('if (!isApiRequest(req) || isSubscriptionRecoveryRoute(req)) return next()')
+  const mariaDbRoutes = source.indexOf('app.use(createMariaDbBusinessRouter({')
+  assert.ok(membershipGate >= 0 && subscriptionGate > membershipGate && mariaDbRoutes > subscriptionGate)
+  const subscriptionRecovery = source.slice(source.indexOf('function isSubscriptionRecoveryRoute'), subscriptionGate)
+  assert.doesNotMatch(subscriptionRecovery, /assistant/)
+})
+
+test('a transaction commit failure rolls back every mutation and reports an error', async (t) => {
+  const database = makeDatabase()
+  const server = await startAssistantApi({
+    database,
+    plan: plan({ actions: [action('create_product', { name: 'Commit Failure', costPrice: 2, sellingPrice: 3 })] }),
+  })
+  t.after(server.close)
+  const proposal = await request(server.base, '/api/assistant/propose', {
+    body: { message: 'Create Commit Failure', requestId: crypto.randomUUID() },
+  })
+  database.state.failCommit = true
+  const response = await request(server.base, '/api/assistant/confirm', {
+    body: {
+      operationId: proposal.body.operationId,
+      confirmed: true,
+      actions: [confirmProduct(proposal.body.actions[0])],
+    },
+  })
+  assert.equal(response.status, 500)
+  assert.equal(database.state.products.length, 0)
+  assert.equal(database.state.audits.length, 0)
+  assert.equal(database.state.operations[0].status, 'pending')
+})
+
+test('multi-branch stock requests ask for a branch and reject foreign branch identifiers', async (t) => {
+  const database = makeDatabase({
+    products: [{ id: 1, business_id: 42, name: 'Oil', sku: 'OIL1', barcode: null, stock_quantity: 10, unit: 'carton', is_active: 1 }],
+    branches: [
+      { id: 10, business_id: 42, name: 'Nairobi', is_active: 1 },
+      { id: 11, business_id: 42, name: 'Kisumu', is_active: 1 },
+      { id: 12, business_id: 84, name: 'Foreign', is_active: 1 },
+    ],
+  })
+  const server = await startAssistantApi({
+    database,
+    plan: plan({ actions: [action('stock_change', {
+      productName: 'Oil', direction: 'add', quantity: 2,
+    })] }),
+  })
+  t.after(server.close)
+  const ambiguous = await request(server.base, '/api/assistant/propose', {
+    body: { message: 'Add two cartons of oil', requestId: crypto.randomUUID() },
+  })
+  assert.equal(ambiguous.body.kind, 'clarification')
+  assert.match(ambiguous.body.reply, /Choose the branch/)
+
+  server.setPlan(plan({ actions: [action('stock_change', {
+    productName: 'Oil', branchName: 'Foreign', direction: 'add', quantity: 2,
+  })] }))
+  const foreign = await request(server.base, '/api/assistant/propose', {
+    body: { message: 'Add stock to a foreign branch', requestId: crypto.randomUUID() },
+  })
+  assert.equal(foreign.body.kind, 'clarification')
+})
+
+test('stock proposals reject invalid quantities and oversized requests', async (t) => {
+  const server = await startAssistantApi({
+    database: makeDatabase({
+      products: [{ id: 1, business_id: 42, name: 'Rice', sku: 'R-1', barcode: null, stock_quantity: 4, unit: 'kg', is_active: 1 }],
+    }),
+    plan: plan({ actions: [action('stock_change', { productName: 'Rice', direction: 'add', quantity: -2 })] }),
+  })
+  t.after(server.close)
+  const invalidQuantity = await request(server.base, '/api/assistant/propose', {
+    body: { message: 'Add negative rice', requestId: crypto.randomUUID() },
+  })
+  assert.equal(invalidQuantity.body.kind, 'clarification')
+  assert.match(invalidQuantity.body.reply, /non-negative|greater than zero/)
+
+  const tooLong = await request(server.base, '/api/assistant/propose', {
+    body: { message: 'x'.repeat(4001), requestId: crypto.randomUUID() },
+  })
+  assert.equal(tooLong.status, 413)
+})
+
+test('assistant provider requests are rate limited per authenticated member', async (t) => {
+  const server = await startAssistantApi({
+    plan: plan({ kind: 'clarification', reply: 'Which product?', actions: [] }),
+  })
+  t.after(server.close)
+  const responses = []
+  for (let index = 0; index < 21; index += 1) {
+    responses.push(await request(server.base, '/api/assistant/propose', {
+      body: { message: `Question ${index}`, requestId: crypto.randomUUID() },
+    }))
+  }
+  assert.equal(responses.slice(0, 20).every((response) => response.status === 200), true)
+  assert.equal(responses[20].status, 429)
+  assert.equal(server.calls.length, 20)
 })

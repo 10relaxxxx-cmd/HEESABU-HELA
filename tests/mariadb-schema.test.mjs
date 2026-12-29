@@ -175,6 +175,14 @@ test('MariaDB tenant migration replaces trimming generated columns with exact va
   assert.match(sql, /SET NEW\.mpesa_checkout_request_id_normalized = NEW\.mpesa_checkout_request_id/)
   assert.match(sql, /NEW\.mpesa_merchant_request_id_normalized = NEW\.mpesa_merchant_request_id/)
   assert.match(sql, /NEW\.mpesa_receipt_number_normalized = NEW\.mpesa_receipt_number/)
+  const statements = splitSqlStatements(sql)
+  const drop = statements.findIndex(s => s.includes('DROP COLUMN IF EXISTS mpesa_checkout_request_id_normalized'))
+  const add = statements.findIndex(s => s.includes('ADD COLUMN IF NOT EXISTS mpesa_checkout_request_id_normalized'))
+  const backfill = statements.findIndex(s => s.startsWith('UPDATE payment_transactions'))
+  const dropInsert = statements.indexOf('DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_insert')
+  const dropUpdate = statements.indexOf('DROP TRIGGER IF EXISTS trg_mig002_payment_identifiers_update')
+  assert.ok(dropInsert >= 0 && dropUpdate >= 0 && dropInsert < drop && dropUpdate < drop)
+  assert.ok(drop < add && add < backfill, 'DROP and ADD must be separate ordered ALTER statements')
   assert.doesNotMatch(sql, /GENERATED ALWAYS|TRIM\(/)
 })
 
@@ -288,7 +296,7 @@ class FakeMariaDbPool {
   failOnSql = null
   preflightConflict = false
   tenantRelationshipConflict = false
-  identity = { database_name: 'silverbo_hesabuhela', server_version: '10.11.19-MariaDB' }
+  identity = { database_name: 'silverbo_helatrak', server_version: '10.11.20-MariaDB' }
 
   async getConnection() {
     return {
@@ -462,7 +470,7 @@ test('MariaDB runner verifies the target before schema changes and pins the migr
     const [identity] = await connection.query(
       'SELECT DATABASE() AS database_name, VERSION() AS server_version'
     )
-    assert.equal(identity[0].database_name, 'silverbo_hesabuhela')
+    assert.equal(identity[0].database_name, 'silverbo_helatrak')
   }
 
   assert.deepEqual(
@@ -528,9 +536,9 @@ test('MariaDB runner rejects a migration checksum mismatch before acquiring a co
 
 test('MariaDB migration runner refuses the portfolio and unexpected database identities before DDL', async (t) => {
   const directory = await createMigrationDirectory(t)
-  for (const database_name of ['silverbo_vickadmin', 'unexpected_database']) {
+  for (const database_name of ['silverbo_vickadmin', 'silverbo_hesabuhela', 'unexpected_database']) {
     const pool = new FakeMariaDbPool()
-    pool.identity = { database_name, server_version: '10.11.19-MariaDB' }
+    pool.identity = { database_name, server_version: '10.11.20-MariaDB' }
     await assert.rejects(
       runMariaDbMigrations(pool, { migrationsDir: directory }),
       /forbidden|approved production database/

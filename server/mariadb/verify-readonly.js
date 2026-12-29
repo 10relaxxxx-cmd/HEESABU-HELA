@@ -4,8 +4,8 @@ import { closeMariaDbPool, createMariaDbPool } from './pool.js'
 import { getMariaDbConfig } from './config.js'
 
 export const HOSTPINNACLE_READONLY_CONFIRMATION = '--confirm-hostpinnacle-readonly'
-export const HOSTPINNACLE_DATABASE = 'silverbo_hesabuhela'
-export const HOSTPINNACLE_USER = 'silverbo_hesabuhela'
+export const HOSTPINNACLE_DATABASE = 'silverbo_helatrak'
+export const HOSTPINNACLE_USER = 'silverbo_helatrak'
 
 function safeErrorCode(error) {
   return typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code)
@@ -40,8 +40,8 @@ function assertVerifiedTarget({ serverVersion, database, currentUser }) {
     throw new Error('Connected database does not match the approved HostPinnacle database')
   }
   if (typeof serverVersion !== 'string'
-    || !/^10\.11\.19-MariaDB(?:-|$)/i.test(serverVersion)) {
-    throw new Error('Connected server is not MariaDB 10.11.19')
+    || !/^10\.11\.20-MariaDB(?:-|$)/i.test(serverVersion)) {
+    throw new Error('Connected server is not MariaDB 10.11.20')
   }
   if (typeof currentUser !== 'string'
     || (currentUser !== HOSTPINNACLE_USER && !currentUser.startsWith(`${HOSTPINNACLE_USER}@`))) {

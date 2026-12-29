@@ -28,7 +28,7 @@ file; do not delete or replace an active SQLite database or its WAL/SHM files.
 
 The MariaDB runtime and business API conversion are implemented, and production
 requires MariaDB rather than falling back to SQLite. However, the application
-has not been verified against a real MariaDB 10.11.19 engine or deployed to
+has not been verified against a real MariaDB 10.11.20 engine or deployed to
 HostPinnacle. Production initialization remains a separate, explicitly
 approved operation; do not treat mocked tests or a successful build as
 real-engine verification.
@@ -71,7 +71,7 @@ preparation-only.
 `mysql2` is used by the runtime and explicit migration CLI; application startup
 never runs migrations. The MariaDB business APIs are implemented, but have not
 been validated against a MariaDB engine. The guarded CLI requires explicit
-production confirmation, exact database identity, MariaDB 10.11.19, and is
+production confirmation, exact database identity, MariaDB 10.11.20, and is
 pinned through migration 007. Production migration and deployment remain
 blocked pending isolated engine validation. Migrations 004 and 006 provision
 subscription plans and email-OTP persistence for fresh registration;
