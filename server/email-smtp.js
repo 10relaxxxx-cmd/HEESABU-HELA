@@ -97,6 +97,7 @@ export function createSmtpMailer({
   env = process.env,
   createTransport = nodemailer.createTransport,
   logger = console,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const config = getSmtpConfig(env)
   if (!config) {
@@ -104,6 +105,50 @@ export function createSmtpMailer({
       configured: false,
       async send() {
         return 'not_configured'
+      },
+      close() {},
+    })
+  }
+
+  const mode = env.EMAIL_TRANSPORT?.trim() || 'smtp'
+  if (!['smtp', 'resend-api'].includes(mode)) throw new Error('Unsupported EMAIL_TRANSPORT.')
+  if (mode === 'resend-api') {
+    if (config.host.toLowerCase() !== 'smtp.resend.com' || config.user !== 'resend') {
+      throw new Error('Resend HTTPS delivery requires the existing Resend SMTP credentials.')
+    }
+    return Object.freeze({
+      configured: true,
+      async send({ to, replyTo, subject, text, html }) {
+        if (typeof to !== 'string' || !EMAIL_PATTERN.test(to)) return 'not_configured'
+        try {
+          const response = await fetchImpl('https://api.resend.com/emails', {
+            method: 'POST',
+            redirect: 'error',
+            headers: { Authorization: `Bearer ${config.pass}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              from: `HELATRAK <${config.from}>`,
+              to: [to],
+              ...(replyTo ? { reply_to: replyTo } : {}),
+              subject,
+              text,
+              ...(html ? { html } : {}),
+            }),
+            signal: AbortSignal.timeout(SMTP_TIMEOUT_MS),
+          })
+          if (!response.ok) {
+            logger.error(`Resend HTTPS email delivery failed (HTTP ${Number(response.status) || 0}).`)
+            return 'failed'
+          }
+          const result = await response.json()
+          if (typeof result?.id !== 'string' || !result.id) {
+            logger.error('Resend HTTPS email delivery failed (INVALID_RESPONSE).')
+            return 'failed'
+          }
+          return 'sent'
+        } catch (error) {
+          logger.error(`Resend HTTPS email delivery failed (${safeErrorCode(error)}).`)
+          return 'failed'
+        }
       },
       close() {},
     })
