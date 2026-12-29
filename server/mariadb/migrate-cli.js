@@ -4,7 +4,7 @@ import { closeMariaDbPool, createMariaDbPool } from './pool.js'
 import { getMariaDbConfig } from './config.js'
 import { INITIAL_SCHEMA_TABLES, runMariaDbMigrations } from './migrate.js'
 
-export const PRODUCTION_MARIADB_DATABASE = 'silverbo_hesabuhela'
+export const PRODUCTION_MARIADB_DATABASE = 'silverbo_helatrak'
 export const PRODUCTION_MARIADB_CONFIRMATION = '--confirm-production-migration'
 export const PRODUCTION_MARIADB_MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -76,7 +76,7 @@ export async function verifyProductionMariaDbTarget(connection) {
   let rows
   try {
     const result = await connection.query(
-      'SELECT DATABASE() AS database_name, VERSION() AS server_version'
+      'SELECT DATABASE() AS database_name, VERSION() AS server_version, CURRENT_USER() AS current_user'
     )
     rows = result[0]
   } catch (error) {
@@ -88,8 +88,12 @@ export async function verifyProductionMariaDbTarget(connection) {
     throw new Error('Connected database identity does not match the approved production database')
   }
   if (typeof identity.server_version !== 'string'
-    || !/^10\.11\.19-MariaDB(?:-|$)/i.test(identity.server_version)) {
-    throw new Error('Connected server is not MariaDB 10.11.19')
+    || !/^10\.11\.20-MariaDB(?:-|$)/i.test(identity.server_version)) {
+    throw new Error('Connected server is not MariaDB 10.11.20')
+  }
+  if (typeof identity.current_user !== 'string'
+    || (identity.current_user !== PRODUCTION_MARIADB_DATABASE && !identity.current_user.startsWith(`${PRODUCTION_MARIADB_DATABASE}@`))) {
+    throw new Error('Authenticated MariaDB user does not match the approved application user')
   }
 }
 
