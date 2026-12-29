@@ -11,8 +11,7 @@ email OTP is required for production MariaDB registration. Migration 006 adds
 OTP persistence. Financial mutations use fixed-point DECIMAL(38,12)
 arithmetic with half-away-from-zero rounding at scale 12.
 
-The owner reports HostPinnacle MariaDB 10.11.19 and an empty
-`silverbo_hesabuhela` database. No connection or migration was performed here;
+HostPinnacle phpMyAdmin reported MariaDB 10.11.20 and cPanel confirmed creation of the fresh `silverbo_helatrak` database. The old `silverbo_hesabuhela` database must remain untouched. No application connection or migration was performed;
 actual engine compatibility remains unverified. Older statements in this file
 that report disposable-engine testing or say business APIs remain unconverted
 are historical claims and are not current verification evidence.
