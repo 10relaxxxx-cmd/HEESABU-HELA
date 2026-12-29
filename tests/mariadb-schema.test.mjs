@@ -288,7 +288,7 @@ class FakeMariaDbPool {
   failOnSql = null
   preflightConflict = false
   tenantRelationshipConflict = false
-  identity = { database_name: 'silverbo_hesabuhela', server_version: '10.11.19-MariaDB' }
+  identity = { database_name: 'silverbo_helatrak', server_version: '10.11.20-MariaDB' }
 
   async getConnection() {
     return {
@@ -462,7 +462,7 @@ test('MariaDB runner verifies the target before schema changes and pins the migr
     const [identity] = await connection.query(
       'SELECT DATABASE() AS database_name, VERSION() AS server_version'
     )
-    assert.equal(identity[0].database_name, 'silverbo_hesabuhela')
+    assert.equal(identity[0].database_name, 'silverbo_helatrak')
   }
 
   assert.deepEqual(
@@ -528,9 +528,9 @@ test('MariaDB runner rejects a migration checksum mismatch before acquiring a co
 
 test('MariaDB migration runner refuses the portfolio and unexpected database identities before DDL', async (t) => {
   const directory = await createMigrationDirectory(t)
-  for (const database_name of ['silverbo_vickadmin', 'unexpected_database']) {
+  for (const database_name of ['silverbo_vickadmin', 'silverbo_hesabuhela', 'unexpected_database']) {
     const pool = new FakeMariaDbPool()
-    pool.identity = { database_name, server_version: '10.11.19-MariaDB' }
+    pool.identity = { database_name, server_version: '10.11.20-MariaDB' }
     await assert.rejects(
       runMariaDbMigrations(pool, { migrationsDir: directory }),
       /forbidden|approved production database/
