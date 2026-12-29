@@ -3,6 +3,9 @@ on:
   push:
     branches: [deploy/helatrak-isolated-mariadb-1020]
   workflow_dispatch:
+concurrency:
+  group: helatrak-release-validation-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,7 +36,8 @@ jobs:
       - run: npm ci
       - name: Match the scoped cPanel application grants
         run: |
-          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pdisposable-root-ci-only -e "REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'helatrak_ci'@'%'; GRANT ALTER,CREATE,CREATE TEMPORARY TABLES,DELETE,INDEX,INSERT,REFERENCES,SELECT,TRIGGER,UPDATE ON helatrak_ci.* TO 'helatrak_ci'@'%';"
+          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -pdisposable-root-ci-only -e "REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'helatrak_ci'@'%'; GRANT ALTER,CREATE,CREATE TEMPORARY TABLES,DELETE,INDEX,INSERT,REFERENCES,SELECT,TRIGGER,UPDATE ON helatrak_ci.* TO 'helatrak_ci'@'%'; CREATE DATABASE helatrak_ci_retry; GRANT ALTER,CREATE,CREATE TEMPORARY TABLES,DELETE,INDEX,INSERT,REFERENCES,SELECT,TRIGGER,UPDATE ON helatrak_ci_retry.* TO 'helatrak_ci'@'%';"
       - run: node scripts/validate-mariadb-ci.mjs
+      - run: node scripts/validate-mariadb-ci.mjs --retry
       - run: npm run build
       - run: npm test
