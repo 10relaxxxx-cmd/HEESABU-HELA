@@ -76,7 +76,7 @@ export async function verifyProductionMariaDbTarget(connection) {
   let rows
   try {
     const result = await connection.query(
-      'SELECT DATABASE() AS database_name, VERSION() AS server_version, CURRENT_USER() AS current_user'
+      'SELECT DATABASE() AS database_name, VERSION() AS server_version, CURRENT_USER() AS `current_user`'
     )
     rows = result[0]
   } catch (error) {
