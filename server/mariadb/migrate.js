@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 const defaultMigrationsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 const migrationFilePattern = /^(\d+)_([a-z0-9_]+)\.sql$/
 const migrationLockName = 'helatrak_schema_migration'
-const PRODUCTION_DATABASE = 'silverbo_hesabuhela'
-const FORBIDDEN_DATABASE = 'silverbo_vickadmin'
+const PRODUCTION_DATABASE = 'silverbo_helatrak'
+const FORBIDDEN_DATABASES = new Set(['silverbo_vickadmin', 'silverbo_hesabuhela'])
 
 export const INITIAL_SCHEMA_TABLES = Object.freeze([
   'businesses',
@@ -144,7 +144,7 @@ async function assertMigrationTarget(connection, { requireProductionTarget }) {
   )
   const identity = rows[0]
   if (!identity || typeof identity.database_name !== 'string'
-    || identity.database_name.toLowerCase() === FORBIDDEN_DATABASE) {
+    || FORBIDDEN_DATABASES.has(identity.database_name.toLowerCase())) {
     throw new Error('MariaDB migration target identity is missing or forbidden')
   }
   if (requireProductionTarget && identity.database_name !== PRODUCTION_DATABASE) {
