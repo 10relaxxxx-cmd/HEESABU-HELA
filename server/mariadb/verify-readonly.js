@@ -81,7 +81,7 @@ export async function verifyHostPinnacleDatabase({
     connection = await pool.getConnection()
     const [[versionRow]] = await connection.query('SELECT VERSION() AS server_version')
     const [[databaseRow]] = await connection.query('SELECT DATABASE() AS database_name')
-    const [[userRow]] = await connection.query('SELECT CURRENT_USER() AS current_user')
+    const [[userRow]] = await connection.query('SELECT CURRENT_USER() AS `current_user`')
     const [tableRows] = await connection.query('SHOW TABLES')
 
     const tableNames = tableRows.map((row) => Object.values(row)[0])
