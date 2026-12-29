@@ -19,7 +19,27 @@ export function seedIfEmpty() {
   if (process.env.SEED_DEMO === '0') return
   if (isProd && process.env.SEED_DEMO !== '1') return
 
-  if (getBusiness()) return false
+  const existingBusiness = getBusiness()
+  if (existingBusiness) {
+    const demoEmail = 'admin@helatrak.test'
+    const demoUser = db.prepare('SELECT id FROM users WHERE email = ?').get(demoEmail)
+    if (!demoUser) {
+      db.prepare('INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)')
+        .run(demoEmail, hashPassword('admin'), 'HELATRAK Demo Admin')
+      const member = db.prepare("SELECT id FROM business_members WHERE business_id = ? AND email = ?").get(existingBusiness.id, demoEmail)
+      if (!member) {
+        db.prepare('INSERT INTO business_members (business_id, email, full_name, phone, role, status) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(existingBusiness.id, demoEmail, 'HELATRAK Demo Admin', '0700 000 000', 'admin', 'active')
+      }
+    } else {
+      const member = db.prepare("SELECT id FROM business_members WHERE business_id = ? AND email = ?").get(existingBusiness.id, demoEmail)
+      if (!member) {
+        db.prepare('INSERT INTO business_members (business_id, email, full_name, phone, role, status) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(existingBusiness.id, demoEmail, 'HELATRAK Demo Admin', '0700 000 000', 'admin', 'active')
+      }
+    }
+    return false
+  }
 
   const seed = db.transaction(() => {
     const biz = db.prepare(
