@@ -120,7 +120,7 @@ test('read-only verification runs only the four approved queries and closes reso
   assert.deepEqual(state.queries, [
     'SELECT VERSION() AS server_version',
     'SELECT DATABASE() AS database_name',
-    'SELECT CURRENT_USER() AS current_user',
+    'SELECT CURRENT_USER() AS `current_user`',
     'SHOW TABLES',
   ])
   assert.deepEqual(result, {
