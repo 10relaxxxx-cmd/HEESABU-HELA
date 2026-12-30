@@ -1,3 +1,4 @@
+import { providerFetch } from './provider-https.js'
 import nodemailer from 'nodemailer'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -97,7 +98,7 @@ export function createSmtpMailer({
   env = process.env,
   createTransport = nodemailer.createTransport,
   logger = console,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = providerFetch,
 } = {}) {
   const config = getSmtpConfig(env)
   if (!config) {
