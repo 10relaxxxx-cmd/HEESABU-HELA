@@ -1,3 +1,4 @@
+import { providerFetch } from '../provider-https.js'
 import crypto from 'node:crypto'
 import { Router } from 'express'
 import { resolveInsight, runInsight, mayUseCatalogue } from './assistant-insights.js'
@@ -206,7 +207,7 @@ function providerConfig(env) {
   return { provider, key, model, url: url.toString() }
 }
 
-export async function requestPlan({ env, fetchImpl, message, history }) {
+export async function requestPlan({ env, fetchImpl = providerFetch, message, history }) {
   const config = providerConfig(env)
   if (!config) {
     throw error(503, 'The AI Product Assistant is unavailable because its server-side provider is not configured.')
@@ -1001,7 +1002,7 @@ export function createMariaDbAssistantRouter({
   recordMovement,
   assertBranch,
   env = process.env,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = providerFetch,
   now = () => Date.now(),
 }) {
   if (typeof fetchImpl !== 'function') throw new TypeError('An AI provider fetch implementation is required.')
